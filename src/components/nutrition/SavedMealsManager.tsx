@@ -608,8 +608,8 @@ export function SavedMealsManager({
         onConfirm={confirmDelete.onConfirm}
         title={
           confirmDelete.payload
-            ? `¿Borrar la plantilla "${confirmDelete.payload.name}"?`
-            : "¿Borrar la plantilla?"
+            ? `Borrar la plantilla "${confirmDelete.payload.name}"?`
+            : "Borrar la plantilla?"
         }
         confirmLabel="Borrar"
         destructive

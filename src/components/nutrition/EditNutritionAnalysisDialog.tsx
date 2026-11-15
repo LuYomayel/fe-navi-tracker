@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Edit, Save, X } from "lucide-react";
+import { ChevronDown, Edit } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -11,8 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MealType, NutritionAnalysis, Macronutrients } from "@/types";
+import { DetectedFood, NutritionAnalysis, Macronutrients } from "@/types";
 import { useNaviTrackerStore } from "@/store";
+import { sumFoods } from "@/lib/food-math";
+import { cn } from "@/lib/utils";
+import { FoodItemsEditor, MealTotals, MealTypeChips } from "./FoodItemsEditor";
 
 interface EditNutritionAnalysisDialogProps {
   isOpen: boolean;
@@ -21,125 +24,78 @@ interface EditNutritionAnalysisDialogProps {
   onAnalysisUpdated: () => void;
 }
 
+const MACRO_FIELDS: { key: keyof Macronutrients; label: string }[] = [
+  { key: "protein", label: "Proteína (g)" },
+  { key: "carbs", label: "Carbohidratos (g)" },
+  { key: "fat", label: "Grasas (g)" },
+  { key: "fiber", label: "Fibra (g)" },
+  { key: "sugar", label: "Azúcares (g)" },
+  { key: "sodium", label: "Sodio (mg)" },
+];
+
+/**
+ * Editar una comida ya cargada. Si tiene alimentos, se corrigen sus gramos
+ * (o se quitan) y los totales se recalculan solos. Los totales a mano quedan
+ * como opción aparte, y son el único camino para comidas sin alimentos.
+ */
 export function EditNutritionAnalysisDialog({
   isOpen,
   onClose,
   analysis,
   onAnalysisUpdated,
 }: EditNutritionAnalysisDialogProps) {
-  const [editableAnalysis, setEditableAnalysis] =
-    useState<NutritionAnalysis | null>(null);
+  const [editable, setEditable] = useState<NutritionAnalysis | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [showManual, setShowManual] = useState(false);
 
-  // Obtener función de actualización del store
   const { updateNutritionAnalysis } = useNaviTrackerStore();
 
-  // Opciones de tipo de comida
-  const mealTypeOptions = [
-    { value: MealType.BREAKFAST, label: "Desayuno", emoji: "🌅" },
-    { value: MealType.LUNCH, label: "Almuerzo", emoji: "☀️" },
-    { value: MealType.MERIENDA, label: "Merienda", emoji: "🧉" },
-    { value: MealType.DINNER, label: "Cena", emoji: "🌙" },
-    { value: MealType.SNACK, label: "Snack", emoji: "🍎" },
-    { value: MealType.OTHER, label: "Otro", emoji: "🍽️" },
-  ];
-
-  // Cargar análisis cuando se abre el modal
   useEffect(() => {
     if (analysis && isOpen) {
-      setEditableAnalysis({ ...analysis });
+      setEditable({ ...analysis });
+      // Sin alimentos no hay nada que recalcular: se editan los totales.
+      setShowManual(!analysis.foods?.length);
     } else {
-      setEditableAnalysis(null);
+      setEditable(null);
     }
   }, [analysis, isOpen]);
 
-  const handleMacronutrientChange = (
-    macro: keyof Macronutrients,
-    value: number
-  ) => {
-    if (!editableAnalysis) return;
+  if (!editable) {
+    return null;
+  }
 
-    setEditableAnalysis((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        macronutrients: {
-          ...prev.macronutrients,
-          [macro]: value,
-        },
-      };
-    });
-  };
+  const foods = editable.foods ?? [];
+  const patch = (changes: Partial<NutritionAnalysis>) =>
+    setEditable((prev) => (prev ? { ...prev, ...changes } : null));
 
-  const handleCaloriesChange = (calories: number) => {
-    if (!editableAnalysis) return;
-
-    setEditableAnalysis((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        totalCalories: calories,
-      };
-    });
-  };
-
-  const handleMealTypeChange = (mealType: MealType) => {
-    if (!editableAnalysis) return;
-
-    setEditableAnalysis((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        mealType,
-      };
-    });
-  };
+  // Cambiar un alimento manda sobre los totales: se recalculan desde la lista.
+  const handleFoodsChange = (next: DetectedFood[]) =>
+    patch({ foods: next, ...sumFoods(next) });
 
   const handleSave = async () => {
-    if (!editableAnalysis) return;
-
     setIsLoading(true);
     try {
       // UNA sola llamada: la acción del store pega a la API con el análisis
-      // completo (incluidos foods) y refresca el estado local. Antes se
-      // llamaba dos veces al mismo endpoint y la segunda, al mandar un
-      // parcial sin foods, reventaba en el backend.
-      await updateNutritionAnalysis(editableAnalysis.id, {
-        ...editableAnalysis,
+      // completo (incluidos foods) y refresca el estado local.
+      await updateNutritionAnalysis(editable.id, {
+        ...editable,
         updatedAt: new Date(),
       });
-
-      // Notificar que el análisis fue actualizado
       onAnalysisUpdated();
-
-      // Cerrar el diálogo
       onClose();
     } catch (error) {
       // El toast de error ya lo muestra el store; acá solo evitamos cerrar
       // el diálogo para no perder lo que el usuario venía editando.
-      console.error("Error actualizando análisis:", error);
+      console.error("Error actualizando comida:", error);
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleClose = () => {
-    setEditableAnalysis(null);
+    setEditable(null);
     onClose();
   };
-
-  const getMacroPercentage = (
-    macro: number,
-    totalCalories: number,
-    caloriesPerGram: number
-  ) => {
-    if (totalCalories === 0) return 0;
-    return Math.round(((macro * caloriesPerGram) / totalCalories) * 100);
-  };
-
-  if (!editableAnalysis) {
-    return null;
-  }
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
@@ -147,238 +103,103 @@ export function EditNutritionAnalysisDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Edit className="h-5 w-5" />
-            Editar Análisis Nutricional
-            <span className="text-sm text-muted-foreground font-normal">
-              {new Date(editableAnalysis.date).toLocaleDateString("es-ES")}
+            Editar comida
+            <span className="text-sm font-normal text-muted-foreground">
+              {/* date es YYYY-MM-DD: se arma a mano para no correrla de día por UTC */}
+              {editable.date.split("-").reverse().join("/")}
             </span>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-6">
-          {/* Tipo de comida */}
-          <div>
-            <Label htmlFor="mealType">Tipo de comida</Label>
-            <select
-              id="mealType"
-              value={editableAnalysis.mealType}
-              onChange={(e) => handleMealTypeChange(e.target.value as MealType)}
-              className="w-full p-2 border rounded-lg bg-background"
-            >
-              {mealTypeOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.emoji} {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="space-y-4">
+          <MealTotals
+            totalCalories={editable.totalCalories}
+            protein={editable.macronutrients.protein}
+            carbs={editable.macronutrients.carbs}
+            fat={editable.macronutrients.fat}
+          />
 
-          {/* Información básica */}
-          <div className="space-y-4">
-            <h3 className="font-medium text-lg">Información Nutricional</h3>
+          <MealTypeChips
+            value={editable.mealType}
+            onChange={(mealType) => patch({ mealType })}
+          />
 
-            <div>
-              <Label htmlFor="totalCalories">Calorías totales</Label>
-              <Input
-                id="totalCalories"
-                type="number"
-                min="0"
-                value={editableAnalysis.totalCalories}
-                onChange={(e) =>
-                  handleCaloriesChange(parseInt(e.target.value) || 0)
-                }
-              />
-            </div>
-
-            <div className="space-y-3">
-              <h4 className="font-medium">Macronutrientes (gramos)</h4>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="protein">
-                    Proteína
-                    <span className="text-xs text-muted-foreground ml-1">
-                      (
-                      {getMacroPercentage(
-                        editableAnalysis.macronutrients.protein,
-                        editableAnalysis.totalCalories,
-                        4
-                      )}
-                      %)
-                    </span>
-                  </Label>
-                  <Input
-                    id="protein"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={editableAnalysis.macronutrients.protein}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "protein",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="carbs">
-                    Carbohidratos
-                    <span className="text-xs text-muted-foreground ml-1">
-                      (
-                      {getMacroPercentage(
-                        editableAnalysis.macronutrients.carbs,
-                        editableAnalysis.totalCalories,
-                        4
-                      )}
-                      %)
-                    </span>
-                  </Label>
-                  <Input
-                    id="carbs"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={editableAnalysis.macronutrients.carbs}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "carbs",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="fat">
-                    Grasas
-                    <span className="text-xs text-muted-foreground ml-1">
-                      (
-                      {getMacroPercentage(
-                        editableAnalysis.macronutrients.fat,
-                        editableAnalysis.totalCalories,
-                        9
-                      )}
-                      %)
-                    </span>
-                  </Label>
-                  <Input
-                    id="fat"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={editableAnalysis.macronutrients.fat}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "fat",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="fiber">Fibra</Label>
-                  <Input
-                    id="fiber"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={editableAnalysis.macronutrients.fiber}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "fiber",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="sugar">Azúcares</Label>
-                  <Input
-                    id="sugar"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={editableAnalysis.macronutrients.sugar}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "sugar",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="sodium">Sodio (mg)</Label>
-                  <Input
-                    id="sodium"
-                    type="number"
-                    min="0"
-                    value={editableAnalysis.macronutrients.sodium}
-                    onChange={(e) =>
-                      handleMacronutrientChange(
-                        "sodium",
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Alimentos detectados */}
-          {editableAnalysis.foods && editableAnalysis.foods.length > 0 && (
-            <div>
-              <h4 className="font-medium text-lg mb-3">Alimentos detectados</h4>
-              <div className="space-y-2">
-                {editableAnalysis.foods.map((food, index) => (
-                  <div
-                    key={index}
-                    className="flex justify-between items-center p-3 bg-muted rounded-lg"
-                  >
-                    <div>
-                      <span className="font-medium">{food.name}</span>
-                      <span className="text-sm text-muted-foreground ml-2">
-                        ({food.quantity})
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-medium">{food.calories} kcal</div>
-                      {food.confidence && (
-                        <div className="text-xs text-muted-foreground">
-                          {Math.round(food.confidence * 100)}% confianza
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+          {foods.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                Corregí los gramos o quitá lo que no comiste: los totales se
+                actualizan solos.
+              </p>
+              <FoodItemsEditor foods={foods} onChange={handleFoodsChange} />
             </div>
           )}
 
-          {/* Información adicional */}
-          <div className="bg-accent p-4 rounded-lg">
-            <h4 className="font-medium text-accent-foreground mb-2">
-              💡 Información del análisis
-            </h4>
-            <div className="text-sm text-accent-foreground space-y-1">
-              <p>
-                • Confianza IA:{" "}
-                {Math.round((editableAnalysis.aiConfidence || 0) * 100)}%
-              </p>
-              <p>
-                • Creado:{" "}
-                {new Date(editableAnalysis.createdAt).toLocaleString("es-ES")}
-              </p>
-              {editableAnalysis.updatedAt && (
-                <p>
-                  • Modificado:{" "}
-                  {new Date(editableAnalysis.updatedAt).toLocaleString("es-ES")}
-                </p>
-              )}
-            </div>
+          <div className="rounded-lg border">
+            <button
+              type="button"
+              onClick={() => setShowManual((v) => !v)}
+              aria-expanded={showManual}
+              className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm font-medium"
+            >
+              Editar totales a mano
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 text-muted-foreground transition-transform",
+                  showManual && "rotate-180"
+                )}
+              />
+            </button>
+            {showManual && (
+              <div className="space-y-3 border-t p-3">
+                {foods.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Si después cambiás un alimento de la lista, los totales se
+                    vuelven a calcular.
+                  </p>
+                )}
+                <div>
+                  <Label htmlFor="totalCalories">Calorías totales</Label>
+                  <Input
+                    id="totalCalories"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    className="text-base"
+                    value={editable.totalCalories}
+                    onChange={(e) =>
+                      patch({ totalCalories: parseInt(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  {MACRO_FIELDS.map(({ key, label }) => (
+                    <div key={key}>
+                      <Label htmlFor={key}>{label}</Label>
+                      <Input
+                        id={key}
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.1"
+                        className="text-base"
+                        value={editable.macronutrients[key]}
+                        onChange={(e) =>
+                          patch({
+                            macronutrients: {
+                              ...editable.macronutrients,
+                              [key]: parseFloat(e.target.value) || 0,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Botones de acción */}
         <div className="flex gap-2 pt-4">
           <Button
             variant="outline"
@@ -386,12 +207,10 @@ export function EditNutritionAnalysisDialog({
             className="flex-1"
             disabled={isLoading}
           >
-            <X className="h-4 w-4 mr-2" />
             Cancelar
           </Button>
           <Button onClick={handleSave} className="flex-1" disabled={isLoading}>
-            <Save className="h-4 w-4 mr-2" />
-            {isLoading ? "Guardando..." : "Guardar cambios"}
+            {isLoading ? "Guardando…" : "Guardar cambios"}
           </Button>
         </div>
       </DialogContent>

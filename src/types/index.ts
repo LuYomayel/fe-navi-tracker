@@ -206,6 +206,10 @@ export enum MealType {
 export interface DetectedFood {
   name: string;
   quantity: string; // "1 taza", "150g", etc.
+  /** Peso tal como se come. Las comidas viejas no lo tienen (ver gramsOf). */
+  grams?: number;
+  /** Valores por 100 g: permiten recalcular al corregir los gramos. */
+  per100g?: Macronutrients & { calories: number };
   calories: number;
   confidence: number; // 0-1
   macronutrients: Macronutrients;
@@ -239,7 +243,9 @@ export interface FoodAnalysisResponse {
   macronutrients: Macronutrients;
   confidence: number;
   mealType: MealType;
-  recommendations?: string[];
+  /** Supuestos de la IA que mas mueven el numero, para corregirlos. */
+  assumptions?: string[];
+  aiCostUsd?: number | null;
 }
 
 export interface UserNutritionAdjustments {

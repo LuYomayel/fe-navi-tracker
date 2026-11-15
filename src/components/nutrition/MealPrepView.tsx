@@ -186,8 +186,8 @@ export function MealPrepView() {
           onConfirm={confirmDeletePlan.onConfirm}
           title={
             confirmDeletePlan.payload
-              ? `¿Eliminar el plan "${confirmDeletePlan.payload.name}"?`
-              : "¿Eliminar el plan?"
+              ? `Eliminar el plan "${confirmDeletePlan.payload.name}"?`
+              : "Eliminar el plan?"
           }
           description="Vas a poder subir otro."
           confirmLabel="Eliminar"

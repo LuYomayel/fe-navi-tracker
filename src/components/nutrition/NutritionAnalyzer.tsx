@@ -1,20 +1,16 @@
 "use client";
 
-import React, { useState, useRef, useMemo } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
-  Camera,
-  Upload,
   BarChart3,
-  Loader2,
-  Check,
-  Calculator,
-  Bot,
   Bookmark,
-  Star,
-  Search,
+  Camera,
+  Loader2,
+  PenLine,
+  Plus,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { isNative } from "@/lib/native/platform";
@@ -28,15 +24,22 @@ import {
 import {
   MealType,
   DetectedFood,
-  Macronutrients,
-  FoodCategory as _FoodCategory,
+  FoodAnalysisResponse,
   NutritionAnalysis,
   SavedMeal,
 } from "@/types";
 
 import { api } from "@/lib/api-client";
 import { getDateKey } from "@/lib/utils";
+import {
+  buildCorrectionContext,
+  mealTypeForHour,
+  scaleFood,
+  sumFoods,
+} from "@/lib/food-math";
+import { resizeDataUrl } from "@/lib/image-resize";
 import { PlateComposer } from "./PlateComposer";
+import { FoodItemsEditor, MealTotals, MealTypeChips } from "./FoodItemsEditor";
 import { toast } from "@/lib/toast-helper";
 
 // Normaliza texto para búsqueda sin acentos ni mayúsculas ("cafe" == "Café").
@@ -54,16 +57,26 @@ interface FoodAnalyzerProps {
   onAnalysisSaved?: () => void;
 }
 
-interface AnalysisResult {
-  foods: DetectedFood[];
-  totalCalories: number;
-  macronutrients: Macronutrients;
-  confidence: number;
-  mealType: MealType;
-  recommendations: string[];
-}
+/**
+ * home      → armar plato / repetir guardada / comida nueva (foto o texto)
+ * compose   → la foto o la descripción + tipo de comida
+ * analyzing → esperando a la IA
+ * review    → UNA pantalla: alimentos con gramos editables, totales en vivo,
+ *             corregir con IA, agregar alimento y guardar
+ */
+type Step = "home" | "compose" | "analyzing" | "review";
+type Mode = "photo" | "text";
 
-type AnalysisMethod = "photo" | "manual";
+const PORTIONS = [
+  { label: "Media porción", factor: 0.5 },
+  { label: "Porción y media", factor: 1.5 },
+  { label: "Doble", factor: 2 },
+];
+
+const errorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message && !error.message.startsWith("HTTP")
+    ? error.message
+    : fallback;
 
 export function FoodAnalyzer({
   isOpen,
@@ -71,43 +84,30 @@ export function FoodAnalyzer({
   selectedDate,
   onAnalysisSaved,
 }: FoodAnalyzerProps) {
-  const [step, setStep] = useState<
-    | "method_selection"
-    | "capture"
-    | "manual_input"
-    | "selecting"
-    | "analyzing"
-    | "results"
-    | "adjustment"
-  >("method_selection");
-
-  const [analysisMethod, setAnalysisMethod] = useState<AnalysisMethod>("photo");
-  const [selectedImage, setSelectedImage] = useState<string>("");
-  const [manualData, setManualData] = useState({
-    ingredients: "",
-    servings: 1,
-  });
+  const [step, setStep] = useState<Step>("home");
+  const [mode, setMode] = useState<Mode>("photo");
+  const [image, setImage] = useState("");
+  const [description, setDescription] = useState("");
   const [contextText, setContextText] = useState("");
+  const [mealType, setMealType] = useState<string>(MealType.LUNCH);
 
-  const [selectedMealType, setSelectedMealType] = useState<MealType>(
-    MealType.LUNCH
-  );
-  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(
-    null
-  );
-  const [, setIsAnalyzing] = useState(false);
+  // Resultado de la IA, ya editable
+  const [foods, setFoods] = useState<DetectedFood[]>([]);
+  const [originalFoods, setOriginalFoods] = useState<DetectedFood[]>([]);
+  const [assumptions, setAssumptions] = useState<string[]>([]);
+  const [confidence, setConfidence] = useState(0);
+  const [aiCostUsd, setAiCostUsd] = useState(0);
 
-  // Estados para ajustes finales
-  const [adjustmentPercentage, setAdjustmentPercentage] = useState<number>(0);
-  const [editableResult, setEditableResult] = useState<AnalysisResult | null>(
-    null
-  );
+  const [correction, setCorrection] = useState("");
+  const [correcting, setCorrecting] = useState(false);
+  const [extraFood, setExtraFood] = useState("");
+  const [addingFood, setAddingFood] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Saved meals
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
-  const [_loadingSavedMeals, setLoadingSavedMeals] = useState(false);
   const [savedQuery, setSavedQuery] = useState("");
 
   // Más usadas primero (la comida que consumís siempre queda arriba),
@@ -128,28 +128,60 @@ export function FoodAnalyzer({
     return orderedSavedMeals.filter((m) => normalizeText(m.name).includes(q));
   }, [orderedSavedMeals, savedQuery]);
 
+  const totals = useMemo(() => sumFoods(foods), [foods]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  // Load saved meals when dialog opens
+  // Al abrir: comidas guardadas + tipo de comida según la hora.
   React.useEffect(() => {
     if (isOpen) {
       loadSavedMeals();
+      setMealType(mealTypeForHour(new Date().getHours()));
     }
   }, [isOpen]);
 
   const loadSavedMeals = async () => {
     try {
-      setLoadingSavedMeals(true);
       const response = await api.savedMeals.getAll();
       if (response.success) {
         setSavedMeals(response.data as SavedMeal[]);
       }
     } catch (error) {
       console.error("Error loading saved meals:", error);
-    } finally {
-      setLoadingSavedMeals(false);
     }
+  };
+
+  const notifyLogged = () => {
+    // El +15 XP lo otorga el backend al crear la comida.
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("nutrition-log"));
+      window.dispatchEvent(new Event("xp-updated"));
+    }
+  };
+
+  const handleReset = () => {
+    setStep("home");
+    setMode("photo");
+    setImage("");
+    setDescription("");
+    setContextText("");
+    setFoods([]);
+    setOriginalFoods([]);
+    setAssumptions([]);
+    setConfidence(0);
+    setAiCostUsd(0);
+    setCorrection("");
+    setExtraFood("");
+    setSaveAsTemplate(false);
+    setTemplateName("");
+    setSavedQuery("");
+  };
+
+  const finish = () => {
+    handleReset();
+    onClose();
+    onAnalysisSaved?.();
   };
 
   const handleQuickAddSavedMeal = async (meal: SavedMeal) => {
@@ -173,328 +205,201 @@ export function FoodAnalyzer({
         throw Error(apiResponse.message || "Error al guardar");
       }
 
-      // Mark meal as used
       await api.savedMeals.use(meal.id);
-
-      // El +15 XP lo otorga el backend al crear la comida.
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("nutrition-log"));
-        // El XP ya lo otorgo el backend: pedimos refrescar el contador.
-        window.dispatchEvent(new Event("xp-updated"));
-      }
-
+      notifyLogged();
       toast.success(`${meal.name} agregada correctamente`);
-      handleReset();
-      onClose();
-      onAnalysisSaved?.();
+      finish();
     } catch (error) {
       console.error("Error adding saved meal:", error);
-      toast.error("Error", error instanceof Error ? error.message : "Error desconocido");
+      toast.error("Error", errorMessage(error, "No se pudo agregar la comida"));
     }
   };
 
-  const handleMethodSelection = (method: AnalysisMethod) => {
-    setAnalysisMethod(method);
-    switch (method) {
-      case "photo":
-        setStep("capture");
-        break;
-      case "manual":
-        setStep("manual_input");
-        break;
-    }
+  // ── Foto ────────────────────────────────────────────────────────────
+  const acceptPhoto = async (dataUrl: string) => {
+    // Achicar antes de subir: una foto de celular pesa varios MB.
+    setImage(await resizeDataUrl(dataUrl));
+    setMode("photo");
+    setStep("compose");
   };
 
   const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const result = e.target?.result as string;
-        setSelectedImage(result);
-        setStep("selecting");
-      };
-      reader.readAsDataURL(file);
-    }
+    event.target.value = ""; // permite volver a elegir la misma foto
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => acceptPhoto(e.target?.result as string);
+    reader.readAsDataURL(file);
   };
 
-  const handleCameraCapture = async () => {
-    // En mobile: camara nativa. En web: input file con capture.
+  const openCamera = async () => {
     if (isNative()) {
       const dataUrl = await pickPhoto("camera");
-      if (dataUrl) {
-        setSelectedImage(dataUrl);
-        setStep("selecting");
-      }
+      if (dataUrl) await acceptPhoto(dataUrl);
       return;
     }
     cameraInputRef.current?.click();
   };
 
-  const handleFileSelect = async () => {
-    // En mobile: galeria nativa. En web: input file.
+  const openGallery = async () => {
     if (isNative()) {
       const dataUrl = await pickPhoto("photos");
-      if (dataUrl) {
-        setSelectedImage(dataUrl);
-        setStep("selecting");
-      }
+      if (dataUrl) await acceptPhoto(dataUrl);
       return;
     }
     fileInputRef.current?.click();
   };
 
-  const handleManualInput = async () => {
-    if (!manualData.ingredients.trim()) {
-      toast.error("Error", "Por favor describe los ingredientes de tu comida");
-      return;
+  // ── IA ──────────────────────────────────────────────────────────────
+  const requestAnalysis = async (
+    context?: string
+  ): Promise<FoodAnalysisResponse> => {
+    const ctx = context?.trim();
+    const response =
+      mode === "photo"
+        ? await api.analyzeFood.analyzeImage({
+            image,
+            mealType: mealType as MealType,
+            ...(ctx && { context: ctx }),
+          })
+        : await api.analyzeFood.analyzeManualFood({
+            ingredients: description,
+            servings: 1,
+            mealType: mealType as MealType,
+            ...(ctx && { context: ctx }),
+          });
+    const data = response.data as FoodAnalysisResponse | undefined;
+    if (!data?.foods?.length) {
+      throw new Error("No pude identificar comida. Probá de nuevo.");
     }
+    return data;
+  };
 
-    setIsAnalyzing(true);
-    setStep("analyzing");
-
-    try {
-      // 🚀 Llamar a la nueva API de análisis manual con ingredientes
-      const analysisData = await api.analyzeFood.analyzeManualFood({
-        ingredients: manualData.ingredients,
-        servings: manualData.servings,
-        mealType: selectedMealType,
-        ...(contextText.trim() && { context: contextText.trim() }),
-      });
-
-      const result: AnalysisResult = {
-        foods: (analysisData.data as AnalysisResult).foods || [],
-        totalCalories: (analysisData.data as AnalysisResult).totalCalories || 0,
-        macronutrients: (analysisData.data as AnalysisResult)
-          .macronutrients || {
-          protein: 0,
-          carbs: 0,
-          fat: 0,
-          fiber: 0,
-          sugar: 0,
-          sodium: 0,
-        },
-        confidence: (analysisData.data as AnalysisResult).confidence || 0.8,
-        mealType: selectedMealType,
-        recommendations: (analysisData.data as AnalysisResult)
-          .recommendations || [
-          "Análisis basado en descripción de ingredientes",
-          "Los valores son estimaciones basadas en IA",
-        ],
-      };
-
-      setAnalysisResult(result);
-      setEditableResult({ ...result });
-      setStep("results");
-    } catch (error) {
-      console.error("❌ Error analyzing manual ingredients:", error);
-      toast.error(
-        "Error",
-        "No se pudo analizar los ingredientes. Inténtalo de nuevo."
-      );
-      setStep("selecting");
-    } finally {
-      setIsAnalyzing(false);
-    }
+  const applyAnalysis = (data: FoodAnalysisResponse) => {
+    setFoods(data.foods);
+    setOriginalFoods(data.foods);
+    setAssumptions(data.assumptions ?? []);
+    setConfidence(data.confidence ?? 0);
+    setAiCostUsd((prev) => prev + (data.aiCostUsd ?? 0));
   };
 
   const handleAnalyze = async () => {
-    if (!selectedImage) return;
-
-    setIsAnalyzing(true);
+    if (mode === "photo" ? !image : !description.trim()) {
+      toast.error("Falta la comida", "Contame qué comiste");
+      return;
+    }
     setStep("analyzing");
-
-    // 🚀 Llamar a la API real de análisis de comida
     try {
-      const analysisData = await api.analyzeFood.analyzeImage({
-        image: selectedImage,
-        mealType: selectedMealType,
-        ...(contextText.trim() && { context: contextText.trim() }),
-      });
-
-      const result: AnalysisResult = {
-        foods: (analysisData.data as AnalysisResult).foods || [],
-        totalCalories: (analysisData.data as AnalysisResult).totalCalories || 0,
-        macronutrients: (analysisData.data as AnalysisResult)
-          .macronutrients || {
-          protein: 0,
-          carbs: 0,
-          fat: 0,
-          fiber: 0,
-          sugar: 0,
-          sodium: 0,
-        },
-        confidence: (analysisData.data as AnalysisResult).confidence || 0.5,
-        mealType: selectedMealType,
-        recommendations:
-          (analysisData.data as AnalysisResult).recommendations || [],
-      };
-
-      setAnalysisResult(result);
-      setEditableResult({ ...result });
-      setStep("results");
+      applyAnalysis(await requestAnalysis(contextText));
+      setStep("review");
     } catch (error) {
-      console.error("❌ Error analyzing image:", error);
-
-      // Mostrar mensaje de error
+      console.error("Error analizando comida:", error);
       toast.error(
-        "Error",
-        "No se pudo analizar la imagen. Inténtalo de nuevo."
+        "No se pudo analizar",
+        errorMessage(error, "Probá de nuevo en un momento.")
       );
-    } finally {
-      setIsAnalyzing(false);
+      setStep("compose");
     }
   };
 
-  const handleProceedToAdjustment = () => {
-    setStep("adjustment");
+  // "Era el doble de arroz", "sin aceite": la IA rehace solo lo corregido.
+  const handleCorrect = async () => {
+    if (!correction.trim() || correcting) return;
+    setCorrecting(true);
+    try {
+      const context = buildCorrectionContext(foods, correction, contextText);
+      applyAnalysis(await requestAnalysis(context));
+      setContextText(context);
+      setCorrection("");
+    } catch (error) {
+      toast.error(
+        "No se pudo corregir",
+        errorMessage(error, "Probá de nuevo en un momento.")
+      );
+    } finally {
+      setCorrecting(false);
+    }
   };
 
-  const applyPercentageAdjustment = () => {
-    if (!editableResult || adjustmentPercentage === 0) return;
-
-    const factor = 1 + adjustmentPercentage / 100;
-
-    const adjustedResult = {
-      ...editableResult,
-      totalCalories: Math.round(editableResult.totalCalories * factor),
-      macronutrients: {
-        protein:
-          Math.round(editableResult.macronutrients.protein * factor * 10) / 10,
-        carbs:
-          Math.round(editableResult.macronutrients.carbs * factor * 10) / 10,
-        fat: Math.round(editableResult.macronutrients.fat * factor * 10) / 10,
-        fiber:
-          Math.round(editableResult.macronutrients.fiber * factor * 10) / 10,
-        sugar:
-          Math.round(editableResult.macronutrients.sugar * factor * 10) / 10,
-        sodium: Math.round(editableResult.macronutrients.sodium * factor),
-      },
-      foods: editableResult.foods.map((food) => ({
-        ...food,
-        calories: Math.round(food.calories * factor),
-        macronutrients: {
-          protein: Math.round(food.macronutrients.protein * factor * 10) / 10,
-          carbs: Math.round(food.macronutrients.carbs * factor * 10) / 10,
-          fat: Math.round(food.macronutrients.fat * factor * 10) / 10,
-          fiber: Math.round(food.macronutrients.fiber * factor * 10) / 10,
-          sugar: Math.round(food.macronutrients.sugar * factor * 10) / 10,
-          sodium: Math.round(food.macronutrients.sodium * factor),
-        },
-      })),
-    };
-
-    setEditableResult(adjustedResult);
-    setAdjustmentPercentage(0);
-    toast.success("✅ Ajuste aplicado correctamente");
+  // Algo que la IA no vio o que te olvidaste: se analiza solo eso y se suma.
+  const handleAddFood = async () => {
+    if (!extraFood.trim() || addingFood) return;
+    setAddingFood(true);
+    try {
+      const response = await api.analyzeFood.analyzeManualFood({
+        ingredients: extraFood.trim(),
+        servings: 1,
+        mealType: mealType as MealType,
+      });
+      const data = response.data as FoodAnalysisResponse | undefined;
+      if (!data?.foods?.length) throw new Error("No reconocí ese alimento.");
+      setFoods((prev) => [...prev, ...data.foods]);
+      setAiCostUsd((prev) => prev + (data.aiCostUsd ?? 0));
+      setExtraFood("");
+    } catch (error) {
+      toast.error(
+        "No se pudo agregar",
+        errorMessage(error, "Probá de nuevo en un momento.")
+      );
+    } finally {
+      setAddingFood(false);
+    }
   };
 
   const handleSave = async () => {
-    const resultToSave = editableResult || analysisResult;
-    if (!resultToSave) return;
-
+    if (!foods.length || saving) return;
+    setSaving(true);
     try {
-      // Esto es lo que tengo que enviar a la API
       const data: NutritionAnalysis = {
         id: "default",
-        userId: "usr_test_id_123",
+        userId: "default",
         date: getDateKey(selectedDate),
-        mealType: resultToSave.mealType,
-        foods: resultToSave.foods,
-        totalCalories: resultToSave.totalCalories,
-        macronutrients: resultToSave.macronutrients,
-        imageUrl: analysisMethod === "photo" ? "" : "", // No guardamos la imagen para evitar QuotaExceededError
-        aiConfidence: resultToSave.confidence,
-        userAdjustments: {
-          adjustedCalories: resultToSave.totalCalories,
-          adjustedFoods: resultToSave.foods,
-          notes: `Ajuste aplicado: ${adjustmentPercentage}%`,
-        },
+        mealType,
+        foods,
+        totalCalories: totals.totalCalories,
+        macronutrients: totals.macronutrients,
+        imageUrl: "", // No guardamos la imagen para evitar QuotaExceededError
+        aiConfidence: confidence,
+        // Lo que escribiste queda guardado junto a la comida.
+        context:
+          [mode === "text" ? description.trim() : "", contextText.trim()]
+            .filter(Boolean)
+            .join("\n\n") || undefined,
+        aiCostUsd: aiCostUsd || undefined,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
       const apiResponse = await api.nutrition.createAnalysis(data);
-
       if (!apiResponse.success) {
         throw Error(apiResponse.message || "Error al guardar");
       }
 
-      // Save as meal template if requested
       if (saveAsTemplate && templateName.trim()) {
         try {
           await api.savedMeals.create({
             name: templateName.trim(),
-            mealType: resultToSave.mealType,
-            foods: resultToSave.foods,
-            totalCalories: resultToSave.totalCalories,
-            macronutrients: resultToSave.macronutrients,
+            mealType: mealType as MealType,
+            foods,
+            totalCalories: totals.totalCalories,
+            macronutrients: totals.macronutrients,
           });
-          toast.success("Comida guardada como plantilla");
+          toast.success("Comida guardada para repetirla");
         } catch (err) {
           console.error("Error saving meal template:", err);
         }
       }
 
-      // El +15 XP lo otorga el backend al crear la comida. Antes se pedia
-      // aca aparte y, si fallaba DESPUES de haber guardado, se tiraba error
-      // y el usuario reintentaba: la comida quedaba duplicada.
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("nutrition-log"));
-        // El XP ya lo otorgo el backend: pedimos refrescar el contador.
-        window.dispatchEvent(new Event("xp-updated"));
-      }
-
-      // Reset component
-      handleReset();
-      onClose();
-
-      if (onAnalysisSaved) {
-        onAnalysisSaved();
-      }
+      notifyLogged();
+      finish();
     } catch (error) {
-      console.error("❌ Error guardando análisis nutricional:", error);
-
-      toast.error(
-        "Error",
-        error instanceof Error ? error.message : "Error desconocido"
-      );
+      console.error("Error guardando comida:", error);
+      toast.error("Error", errorMessage(error, "No se pudo guardar la comida"));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleReset = () => {
-    setStep("method_selection");
-    setAnalysisMethod("photo");
-    setSelectedImage("");
-    setManualData({
-      ingredients: "",
-      servings: 1,
-    });
-    setContextText("");
-    setSaveAsTemplate(false);
-    setTemplateName("");
-    setAnalysisResult(null);
-    setEditableResult(null);
-    setAdjustmentPercentage(0);
-    setIsAnalyzing(false);
-    setSavedQuery("");
-  };
-
-  const mealTypeOptions = [
-    { value: MealType.BREAKFAST, label: "Desayuno", emoji: "🌅" },
-    { value: MealType.LUNCH, label: "Almuerzo", emoji: "☀️" },
-    { value: MealType.MERIENDA, label: "Merienda", emoji: "🧉" },
-    { value: MealType.DINNER, label: "Cena", emoji: "🌙" },
-    { value: MealType.SNACK, label: "Snack", emoji: "🍎" },
-    { value: MealType.OTHER, label: "Otro", emoji: "🍽️" },
-  ];
-
-  const getMacroPercentage = (
-    macro: number,
-    totalCalories: number,
-    caloriesPerGram: number
-  ) => {
-    return Math.round(((macro * caloriesPerGram) / totalCalories) * 100);
-  };
+  const busy = correcting || addingFood || saving;
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -507,19 +412,12 @@ export function FoodAnalyzer({
         </DialogHeader>
 
         <div className="space-y-6">
-          {step === "method_selection" && (
-            <div className="text-center space-y-5">
+          {step === "home" && (
+            <div className="space-y-5 text-center">
               {/* EL flujo principal: armar el plato con tus componentes
                   guardados (proteína + carbo + verdura + bebida/fruta) y
                   registrarlo todo junto de una. */}
-              <PlateComposer
-                selectedDate={selectedDate}
-                onLogged={() => {
-                  handleReset();
-                  onClose();
-                  onAnalysisSaved?.();
-                }}
-              />
+              <PlateComposer selectedDate={selectedDate} onLogged={finish} />
 
               {/* Repetir algo ya cargado: 1 tap y queda registrado. Es el
                   camino más corto y por eso va antes del alta de comida nueva. */}
@@ -571,161 +469,94 @@ export function FoodAnalyzer({
                   <div className="flex items-center gap-3">
                     <div className="h-px flex-1 bg-border" />
                     <span className="text-xs text-muted-foreground">
-                      ¿Comida nueva?
+                      Comida nueva?
                     </span>
                     <div className="h-px flex-1 bg-border" />
                   </div>
                 )}
+                {/* Un tap abre la cámara: sin pantalla intermedia. */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <Button
-                    onClick={() => handleMethodSelection("photo")}
+                    onClick={openCamera}
                     className="flex h-auto w-full flex-col items-center gap-1.5 whitespace-normal p-4"
                     variant="outline"
                   >
                     <Camera className="h-6 w-6" />
-                    <div className="font-medium">Foto con IA</div>
+                    <div className="font-medium">Sacarle foto</div>
                     <div className="text-xs font-normal text-muted-foreground">
-                      Sacale foto al plato
+                      Plato, receta o etiqueta
                     </div>
                   </Button>
 
                   <Button
-                    onClick={() => handleMethodSelection("manual")}
+                    onClick={() => {
+                      setMode("text");
+                      setStep("compose");
+                    }}
                     className="flex h-auto w-full flex-col items-center gap-1.5 whitespace-normal p-4"
                     variant="outline"
                   >
-                    <Calculator className="h-6 w-6" />
+                    <PenLine className="h-6 w-6" />
                     <div className="font-medium">Describirla</div>
                     <div className="text-xs font-normal text-muted-foreground">
                       La IA calcula los macros
                     </div>
                   </Button>
                 </div>
+                <button
+                  type="button"
+                  onClick={openGallery}
+                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                >
+                  o elegí una foto de la galería
+                </button>
               </div>
             </div>
           )}
 
-          {step === "manual_input" && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-medium mb-4">
-                  Ingresa los datos manualmente
-                </h3>
-                <div className="space-y-4">
-                  <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg">
-                    <div className="flex items-center gap-2 mb-2">
-                      <Bot className="h-5 w-5 text-blue-600" />
-                      <h4 className="font-medium text-blue-900 dark:text-blue-100">
-                        Análisis con IA
-                      </h4>
-                    </div>
-                    <p className="text-sm text-blue-700 dark:text-blue-300">
-                      Describe los ingredientes de tu comida y la IA calculará
-                      automáticamente las calorías y macronutrientes. Sé
-                      específico con las cantidades cuando sea posible.
+          {step === "compose" && (
+            <div className="space-y-4">
+              {mode === "photo" ? (
+                <>
+                  <img
+                    src={image}
+                    alt="Foto de la comida"
+                    className="mx-auto max-h-64 w-full rounded-lg border object-cover"
+                  />
+                  <div>
+                    <Textarea
+                      aria-label="Aclaraciones para la IA"
+                      placeholder="Algo que no se vea en la foto? Ej: son 2 huevos, al horno sin aceite, comí la mitad"
+                      value={contextText}
+                      onChange={(e) => setContextText(e.target.value)}
+                      rows={2}
+                      className="resize-none text-base"
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Opcional. Lo que escribas manda sobre lo que se ve.
                     </p>
                   </div>
-
-                  <div className="space-y-4">
-                    <div>
-                      <Label htmlFor="ingredients">
-                        Ingredientes y descripción
-                      </Label>
-                      <Textarea
-                        id="ingredients"
-                        placeholder="Ej: 150g de pechuga de pollo a la plancha, 100g de arroz integral cocido, 1 cucharada de aceite de oliva, ensalada mixta con tomate y pepino"
-                        value={manualData.ingredients}
-                        onChange={(e) =>
-                          setManualData((prev) => ({
-                            ...prev,
-                            ingredients: e.target.value,
-                          }))
-                        }
-                        rows={4}
-                        className="resize-none"
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        💡 Incluye cantidades (gramos, tazas, unidades) y
-                        métodos de cocción para mayor precisión
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <Label htmlFor="servings">Número de porciones</Label>
-                        <Input
-                          id="servings"
-                          type="number"
-                          min="1"
-                          value={manualData.servings}
-                          onChange={(e) =>
-                            setManualData((prev) => ({
-                              ...prev,
-                              servings: parseInt(e.target.value) || 1,
-                            }))
-                          }
-                        />
-                      </div>
-                      <div>
-                        <Label htmlFor="mealType">Tipo de comida</Label>
-                        <select
-                          id="mealType"
-                          value={selectedMealType}
-                          onChange={(e) =>
-                            setSelectedMealType(e.target.value as MealType)
-                          }
-                          className="w-full p-2 border rounded-lg bg-background"
-                        >
-                          {mealTypeOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.emoji} {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <Label htmlFor="manualContext">Contexto adicional (opcional)</Label>
-                      <Textarea
-                        id="manualContext"
-                        placeholder="Ej: Es una porcion chica, uso aceite de oliva spray, la carne es magra..."
-                        value={contextText}
-                        onChange={(e) => setContextText(e.target.value)}
-                        rows={2}
-                        className="resize-none"
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Agrega detalles extra para que la IA sea mas precisa
-                      </p>
-                    </div>
-
-                    <div className="bg-muted/50 p-3 rounded-lg">
-                      <h5 className="font-medium mb-2 text-sm">
-                        Ejemplos de descripciones:
-                      </h5>
-                      <ul className="text-xs text-gray-600 dark:text-gray-400 space-y-1">
-                        <li>
-                          • &quot;200g salmón al horno, 150g quinoa, brócoli al
-                          vapor&quot;
-                        </li>
-                        <li>
-                          • &quot;1 taza de pasta con salsa de tomate, queso
-                          parmesano&quot;
-                        </li>
-                        <li>
-                          • &quot;Ensalada césar con pollo, crutones,
-                          aderezo&quot;
-                        </li>
-                        <li>
-                          • &quot;Tacos de carne (3 tortillas, 120g carne,
-                          guacamole)&quot;
-                        </li>
-                      </ul>
-                    </div>
-                  </div>
+                </>
+              ) : (
+                <div>
+                  <Textarea
+                    aria-label="Qué comiste"
+                    autoFocus
+                    placeholder="Qué comiste? Ej: milanesa con puré y una coca"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={4}
+                    className="resize-none text-base"
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Si sabés cantidades o cómo se cocinó, ponelo: la IA lo
+                    respeta. Si no, estima una porción normal y después la
+                    corregís.
+                  </p>
                 </div>
-              </div>
+              )}
+
+              <MealTypeChips value={mealType} onChange={setMealType} />
 
               <div className="flex gap-2">
                 <Button
@@ -735,216 +566,175 @@ export function FoodAnalyzer({
                 >
                   Volver
                 </Button>
-                <Button onClick={handleManualInput} className="flex-1">
-                  Continuar con análisis
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {step === "selecting" && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-medium mb-4">
-                  Confirma los detalles
-                </h3>
-                <div className="space-y-4">
-                  <img
-                    src={selectedImage}
-                    alt="Comida seleccionada"
-                    className="w-full max-w-md mx-auto rounded-lg border"
-                  />
-
-                  <div>
-                    <Label htmlFor="mealType">Tipo de comida</Label>
-                    <select
-                      id="mealType"
-                      value={selectedMealType}
-                      onChange={(e) =>
-                        setSelectedMealType(e.target.value as MealType)
-                      }
-                      className="w-full p-2 border rounded-lg bg-background"
-                    >
-                      {mealTypeOptions.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.emoji} {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="imageContext">Contexto adicional (opcional)</Label>
-                    <Textarea
-                      id="imageContext"
-                      placeholder="Ej: Son 2 claras y 1 huevo entero, el pan es integral, el cafe tiene leche descremada..."
-                      value={contextText}
-                      onChange={(e) => setContextText(e.target.value)}
-                      rows={2}
-                      className="resize-none"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Agrega detalles que la IA no pueda ver en la foto para un analisis mas preciso
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  onClick={handleReset}
-                  className="flex-1"
-                >
-                  Cambiar foto
-                </Button>
                 <Button onClick={handleAnalyze} className="flex-1">
-                  Analizar alimentos
+                  <Sparkles className="mr-2 h-4 w-4" />
+                  Analizar
                 </Button>
               </div>
             </div>
           )}
 
           {step === "analyzing" && (
-            <div className="text-center space-y-6 py-8">
-              <Loader2 className="h-12 w-12 animate-spin mx-auto text-primary" />
+            <div className="space-y-4 py-10 text-center">
+              <Loader2 className="mx-auto h-10 w-10 animate-spin text-primary" />
               <div>
-                <h3 className="text-lg font-medium mb-2">
-                  Analizando tu comida...
-                </h3>
-                <p className="text-muted-foreground">
-                  Nuestro asistente IA está identificando los alimentos y
-                  calculando su información nutricional.
+                <h3 className="font-medium">Analizando tu comida…</h3>
+                <p className="text-sm text-muted-foreground">
+                  Tarda unos 10 segundos.
                 </p>
-              </div>
-              <div className="text-sm text-muted-foreground">
-                Esto puede tomar unos segundos
               </div>
             </div>
           )}
 
-          {step === "results" && analysisResult && (
-            <div className="space-y-6">
-              <div className="flex items-center gap-2 text-green-600">
-                <Check className="h-5 w-5" />
-                <span className="font-medium">¡Análisis completado!</span>
-                <span className="text-sm text-muted-foreground">
-                  Confianza: {Math.round(analysisResult.confidence * 100)}%
-                </span>
+          {step === "review" && (
+            <div className="space-y-4">
+              <MealTotals
+                totalCalories={totals.totalCalories}
+                protein={totals.macronutrients.protein}
+                carbs={totals.macronutrients.carbs}
+                fat={totals.macronutrients.fat}
+              />
+
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  Corregí los gramos de lo que no coincida: los totales se
+                  actualizan solos.
+                </p>
+                {foods.length > 0 ? (
+                  <FoodItemsEditor foods={foods} onChange={setFoods} />
+                ) : (
+                  <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+                    Quitaste todos los alimentos. Agregá uno abajo.
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PORTIONS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() =>
+                        setFoods((prev) =>
+                          prev.map((f) => scaleFood(f, p.factor))
+                        )
+                      }
+                      className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  {foods !== originalFoods && (
+                    <button
+                      type="button"
+                      onClick={() => setFoods(originalFoods)}
+                      className="px-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                    >
+                      Deshacer cambios
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <img
-                    src={selectedImage}
-                    alt="Comida analizada"
-                    className="w-full rounded-lg border"
-                  />
-                </div>
+              {/* Agregar algo que faltó */}
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddFood();
+                }}
+              >
+                <Input
+                  aria-label="Agregar un alimento"
+                  value={extraFood}
+                  onChange={(e) => setExtraFood(e.target.value)}
+                  placeholder="Faltó algo? Ej: 1 banana"
+                  className="h-10 text-base"
+                  disabled={busy}
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={busy || !extraFood.trim()}
+                  aria-label="Agregar alimento"
+                  className="shrink-0"
+                >
+                  {addingFood ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  <span className="ml-1.5 hidden sm:inline">Agregar</span>
+                </Button>
+              </form>
 
-                <div className="space-y-4">
+              {/* Lo que supuso la IA + corregirla en palabras */}
+              <div className="space-y-2 rounded-lg bg-muted/50 p-3">
+                {assumptions.length > 0 && (
                   <div>
-                    <h4 className="font-medium text-lg mb-2">
-                      Resumen Nutricional
-                    </h4>
-                    <div className="space-y-2">
-                      <div className="flex justify-between">
-                        <span>Calorías totales:</span>
-                        <span className="font-medium">
-                          {analysisResult.totalCalories} kcal
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Proteína:</span>
-                        <span className="font-medium">
-                          {analysisResult.macronutrients.protein.toFixed(1)}g (
-                          {getMacroPercentage(
-                            analysisResult.macronutrients.protein,
-                            analysisResult.totalCalories,
-                            4
-                          )}
-                          %)
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Carbohidratos:</span>
-                        <span className="font-medium">
-                          {analysisResult.macronutrients.carbs.toFixed(1)}g (
-                          {getMacroPercentage(
-                            analysisResult.macronutrients.carbs,
-                            analysisResult.totalCalories,
-                            4
-                          )}
-                          %)
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Grasas:</span>
-                        <span className="font-medium">
-                          {analysisResult.macronutrients.fat.toFixed(1)}g (
-                          {getMacroPercentage(
-                            analysisResult.macronutrients.fat,
-                            analysisResult.totalCalories,
-                            9
-                          )}
-                          %)
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Fibra:</span>
-                        <span className="font-medium">
-                          {analysisResult.macronutrients.fiber.toFixed(1)}g
-                        </span>
-                      </div>
-                    </div>
+                    <div className="text-xs font-medium">La IA supuso:</div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                      {assumptions.map((a, i) => (
+                        <li key={i}>{a}</li>
+                      ))}
+                    </ul>
                   </div>
-                </div>
+                )}
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleCorrect();
+                  }}
+                >
+                  <Input
+                    aria-label="Corregir el análisis"
+                    value={correction}
+                    onChange={(e) => setCorrection(e.target.value)}
+                    placeholder="Algo está mal? Ej: fue al horno"
+                    className="h-10 bg-background text-base"
+                    disabled={busy}
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={busy || !correction.trim()}
+                    aria-label="Corregir con IA"
+                    className="shrink-0"
+                  >
+                    {correcting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    <span className="ml-1.5 hidden sm:inline">Corregir</span>
+                  </Button>
+                </form>
               </div>
+
+              <MealTypeChips value={mealType} onChange={setMealType} />
 
               <div>
-                <h4 className="font-medium text-lg mb-3">
-                  Alimentos detectados
-                </h4>
-                <div className="space-y-2">
-                  {analysisResult.foods.map((food, index) => (
-                    <div
-                      key={index}
-                      className="flex justify-between items-center p-3 bg-muted rounded-lg"
-                    >
-                      <div>
-                        <span className="font-medium">{food.name}</span>
-                        <span className="text-sm text-muted-foreground ml-2">
-                          ({food.quantity})
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-medium">{food.calories} kcal</div>
-                        <div className="text-xs text-muted-foreground">
-                          {Math.round(food.confidence * 100)}% confianza
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-accent p-4 rounded-lg">
-                <h4 className="font-medium text-accent-foreground mb-2">
-                  💡 Información adicional
-                </h4>
-                <div className="text-sm text-accent-foreground space-y-1">
-                  <p>
-                    • Azúcares: {analysisResult.macronutrients.sugar.toFixed(1)}
-                    g
-                  </p>
-                  <p>
-                    • Sodio: {analysisResult.macronutrients.sodium.toFixed(0)}mg
-                  </p>
-                  <p>
-                    • Este análisis es una estimación basada en reconocimiento
-                    visual
-                  </p>
-                </div>
+                <label className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={saveAsTemplate}
+                    onChange={(e) => setSaveAsTemplate(e.target.checked)}
+                    className="h-4 w-4 rounded"
+                  />
+                  <Bookmark className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm">
+                    Guardarla para repetirla con un tap
+                  </span>
+                </label>
+                {saveAsTemplate && (
+                  <Input
+                    aria-label="Nombre de la comida guardada"
+                    placeholder="Nombre (ej: Desayuno clásico)"
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                    className="mt-2 h-10 text-base"
+                  />
+                )}
               </div>
 
               <div className="flex gap-2">
@@ -952,322 +742,36 @@ export function FoodAnalyzer({
                   variant="outline"
                   onClick={handleReset}
                   className="flex-1"
+                  disabled={busy}
                 >
-                  Analizar otra comida
+                  Descartar
                 </Button>
-                <Button onClick={handleProceedToAdjustment} className="flex-1">
-                  Ajustar análisis
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {step === "adjustment" && editableResult && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-medium mb-4">Ajustar análisis</h3>
-                <p className="text-sm text-muted-foreground mb-4">
-                  Puedes ajustar los valores si consideras que la IA se ha
-                  equivocado
-                </p>
-
-                <div className="space-y-6">
-                  {/* Ajuste por porcentaje */}
-                  <div className="p-4 border rounded-lg">
-                    <h4 className="font-medium mb-3">
-                      Ajuste rápido por porcentaje
-                    </h4>
-                    <p className="text-sm text-muted-foreground mb-3">
-                      Si el plato era más grande o más pequeño de lo estimado
-                    </p>
-                    <div className="flex gap-3 items-end">
-                      <div className="flex-1">
-                        <Label htmlFor="adjustmentPercentage">
-                          Porcentaje de ajuste (ej: -20 para reducir un 20%)
-                        </Label>
-                        <Input
-                          id="adjustmentPercentage"
-                          type="number"
-                          min="-50"
-                          max="100"
-                          placeholder="0"
-                          value={adjustmentPercentage || ""}
-                          onChange={(e) =>
-                            setAdjustmentPercentage(
-                              parseInt(e.target.value) || 0
-                            )
-                          }
-                        />
-                      </div>
-                      <Button
-                        onClick={applyPercentageAdjustment}
-                        disabled={adjustmentPercentage === 0}
-                        variant="outline"
-                      >
-                        Aplicar
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Ajuste manual */}
-                  <div className="p-4 border rounded-lg">
-                    <h4 className="font-medium mb-3">
-                      Ajuste manual de valores
-                    </h4>
-                    <div className="space-y-4">
-                      <div>
-                        <Label htmlFor="editCalories">Calorías totales</Label>
-                        <Input
-                          id="editCalories"
-                          type="number"
-                          min="0"
-                          value={editableResult.totalCalories}
-                          onChange={(e) =>
-                            setEditableResult((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    totalCalories:
-                                      parseInt(e.target.value) || 0,
-                                  }
-                                : null
-                            )
-                          }
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <Label htmlFor="editProtein">Proteína (g)</Label>
-                          <Input
-                            id="editProtein"
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={editableResult.macronutrients.protein}
-                            onChange={(e) =>
-                              setEditableResult((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      macronutrients: {
-                                        ...prev.macronutrients,
-                                        protein:
-                                          parseFloat(e.target.value) || 0,
-                                      },
-                                    }
-                                  : null
-                              )
-                            }
-                          />
-                        </div>
-                        <div>
-                          <Label htmlFor="editCarbs">Carbohidratos (g)</Label>
-                          <Input
-                            id="editCarbs"
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={editableResult.macronutrients.carbs}
-                            onChange={(e) =>
-                              setEditableResult((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      macronutrients: {
-                                        ...prev.macronutrients,
-                                        carbs: parseFloat(e.target.value) || 0,
-                                      },
-                                    }
-                                  : null
-                              )
-                            }
-                          />
-                        </div>
-                        <div>
-                          <Label htmlFor="editFat">Grasas (g)</Label>
-                          <Input
-                            id="editFat"
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={editableResult.macronutrients.fat}
-                            onChange={(e) =>
-                              setEditableResult((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      macronutrients: {
-                                        ...prev.macronutrients,
-                                        fat: parseFloat(e.target.value) || 0,
-                                      },
-                                    }
-                                  : null
-                              )
-                            }
-                          />
-                        </div>
-                        <div>
-                          <Label htmlFor="editFiber">Fibra (g)</Label>
-                          <Input
-                            id="editFiber"
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={editableResult.macronutrients.fiber}
-                            onChange={(e) =>
-                              setEditableResult((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      macronutrients: {
-                                        ...prev.macronutrients,
-                                        fiber: parseFloat(e.target.value) || 0,
-                                      },
-                                    }
-                                  : null
-                              )
-                            }
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Vista previa de los valores actuales */}
-                  <div className="p-4 bg-muted rounded-lg">
-                    <h4 className="font-medium mb-2">Vista previa actual</h4>
-                    <div className="grid grid-cols-2 gap-4 text-sm">
-                      <div>
-                        Calorías:{" "}
-                        <span className="font-medium">
-                          {editableResult.totalCalories} kcal
-                        </span>
-                      </div>
-                      <div>
-                        Proteína:{" "}
-                        <span className="font-medium">
-                          {editableResult.macronutrients.protein.toFixed(1)}g
-                        </span>
-                      </div>
-                      <div>
-                        Carbohidratos:{" "}
-                        <span className="font-medium">
-                          {editableResult.macronutrients.carbs.toFixed(1)}g
-                        </span>
-                      </div>
-                      <div>
-                        Grasas:{" "}
-                        <span className="font-medium">
-                          {editableResult.macronutrients.fat.toFixed(1)}g
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Save as template option */}
-              <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-xl">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={saveAsTemplate}
-                    onChange={(e) => setSaveAsTemplate(e.target.checked)}
-                    className="w-4 h-4 rounded"
-                  />
-                  <div className="flex items-center gap-2">
-                    <Bookmark className="h-4 w-4 text-amber-600" />
-                    <span className="text-sm font-medium">Guardar como plantilla</span>
-                  </div>
-                </label>
-                {saveAsTemplate && (
-                  <div className="mt-3">
-                    <Input
-                      placeholder="Nombre de la comida (ej: Desayuno clasico)"
-                      value={templateName}
-                      onChange={(e) => setTemplateName(e.target.value)}
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Podras agregar esta comida rapidamente en el futuro sin volver a analizarla
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2">
                 <Button
-                  variant="outline"
-                  onClick={() => setStep("results")}
+                  onClick={handleSave}
                   className="flex-1"
+                  disabled={busy || foods.length === 0}
                 >
-                  Volver a resultados
-                </Button>
-                <Button onClick={handleSave} className="flex-1">
-                  Guardar analisis final
+                  {saving ? "Guardando…" : "Guardar comida"}
                 </Button>
               </div>
             </div>
           )}
 
-          {step === "capture" && (
-            <div className="text-center space-y-6">
-              <div className="space-y-4">
-                <h3 className="text-lg font-medium">
-                  Sube una foto de tu comida o receta
-                </h3>
-                <p className="text-muted-foreground">
-                  Nuestro asistente IA puede analizar tanto platos de comida
-                  como recetas escritas, calculando las calorías y
-                  macronutrientes automáticamente.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Button
-                  onClick={handleCameraCapture}
-                  className="flex flex-col items-center gap-3 p-8 h-auto"
-                  variant="outline"
-                >
-                  <Camera className="h-8 w-8" />
-                  <span>Tomar foto</span>
-                </Button>
-
-                <Button
-                  onClick={handleFileSelect}
-                  className="flex flex-col items-center gap-3 p-8 h-auto"
-                  variant="outline"
-                >
-                  <Upload className="h-8 w-8" />
-                  <span>Subir imagen</span>
-                </Button>
-              </div>
-
-              <div className="text-xs text-muted-foreground space-y-1">
-                <p>• Asegúrate de que la imagen esté bien iluminada</p>
-                <p>• Para platos: incluye todos los alimentos visibles</p>
-                <p>• Para recetas: que el texto sea legible y completo</p>
-                <p>• La foto debe ser clara y enfocada</p>
-              </div>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-            </div>
-          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleImageUpload}
+            className="hidden"
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleImageUpload}
+            className="hidden"
+          />
         </div>
       </DialogContent>
     </Dialog>

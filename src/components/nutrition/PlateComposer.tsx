@@ -497,7 +497,7 @@ export function PlateComposer({
           {/* Componente nuevo: la IA saca los macros y lo guarda para siempre */}
           <div className="space-y-1.5 border-t pt-2">
             <div className="text-[11px] font-semibold uppercase text-muted-foreground">
-              ¿No está? Cargala nueva
+              No está? Cargala nueva
             </div>
             <div className="flex gap-2">
               <Input
