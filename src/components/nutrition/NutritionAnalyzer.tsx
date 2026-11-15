@@ -6,8 +6,8 @@ import {
   Bookmark,
   Camera,
   Loader2,
-  PenLine,
   Plus,
+  Search,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -73,6 +73,33 @@ const PORTIONS = [
   { label: "Doble", factor: 2 },
 ];
 
+function SavedMealList({
+  meals,
+  onPick,
+}: {
+  meals: SavedMeal[];
+  onPick: (meal: SavedMeal) => void;
+}) {
+  if (meals.length === 0) return null;
+  return (
+    <div className="max-h-56 space-y-1.5 overflow-y-auto">
+      {meals.map((meal) => (
+        <button
+          key={meal.id}
+          type="button"
+          onClick={() => onPick(meal)}
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/60 active:scale-[0.99]"
+        >
+          <span className="min-w-0 flex-1 truncate text-sm">{meal.name}</span>
+          <span className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+            {Math.round(meal.totalCalories)} kcal
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message && !error.message.startsWith("HTTP")
     ? error.message
@@ -108,7 +135,7 @@ export function FoodAnalyzer({
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
-  const [savedQuery, setSavedQuery] = useState("");
+  const [query, setQuery] = useState("");
 
   // Más usadas primero (la comida que consumís siempre queda arriba),
   // con lastUsedAt como desempate. Se muestran TODAS.
@@ -123,10 +150,10 @@ export function FoodAnalyzer({
     [savedMeals]
   );
   const filteredSavedMeals = useMemo(() => {
-    const q = normalizeText(savedQuery);
+    const q = normalizeText(query);
     if (!q) return orderedSavedMeals;
     return orderedSavedMeals.filter((m) => normalizeText(m.name).includes(q));
-  }, [orderedSavedMeals, savedQuery]);
+  }, [orderedSavedMeals, query]);
 
   const totals = useMemo(() => sumFoods(foods), [foods]);
 
@@ -175,7 +202,7 @@ export function FoodAnalyzer({
     setExtraFood("");
     setSaveAsTemplate(false);
     setTemplateName("");
-    setSavedQuery("");
+    setQuery("");
   };
 
   const finish = () => {
@@ -190,7 +217,9 @@ export function FoodAnalyzer({
         id: "default",
         userId: "default",
         date: getDateKey(selectedDate),
-        mealType: meal.mealType,
+        // Se registra en el tipo elegido arriba (lo comiste ahora), no en el
+        // tipo con el que se guardó la plantilla.
+        mealType,
         foods: meal.foods,
         totalCalories: meal.totalCalories,
         macronutrients: meal.macronutrients,
@@ -252,18 +281,20 @@ export function FoodAnalyzer({
 
   // ── IA ──────────────────────────────────────────────────────────────
   const requestAnalysis = async (
-    context?: string
+    context?: string,
+    m: Mode = mode,
+    text: string = description
   ): Promise<FoodAnalysisResponse> => {
     const ctx = context?.trim();
     const response =
-      mode === "photo"
+      m === "photo"
         ? await api.analyzeFood.analyzeImage({
             image,
             mealType: mealType as MealType,
             ...(ctx && { context: ctx }),
           })
         : await api.analyzeFood.analyzeManualFood({
-            ingredients: description,
+            ingredients: text,
             servings: 1,
             mealType: mealType as MealType,
             ...(ctx && { context: ctx }),
@@ -284,13 +315,10 @@ export function FoodAnalyzer({
   };
 
   const handleAnalyze = async () => {
-    if (mode === "photo" ? !image : !description.trim()) {
-      toast.error("Falta la comida", "Contame qué comiste");
-      return;
-    }
+    if (!image) return;
     setStep("analyzing");
     try {
-      applyAnalysis(await requestAnalysis(contextText));
+      applyAnalysis(await requestAnalysis(contextText, "photo"));
       setStep("review");
     } catch (error) {
       console.error("Error analizando comida:", error);
@@ -299,6 +327,26 @@ export function FoodAnalyzer({
         errorMessage(error, "Probá de nuevo en un momento.")
       );
       setStep("compose");
+    }
+  };
+
+  // Lo que escribiste en el buscador va directo a la IA: sin pantalla intermedia.
+  const handleAnalyzeText = async () => {
+    const text = query.trim();
+    if (!text) return;
+    setMode("text");
+    setDescription(text);
+    setStep("analyzing");
+    try {
+      applyAnalysis(await requestAnalysis(undefined, "text", text));
+      setStep("review");
+    } catch (error) {
+      console.error("Error analizando comida:", error);
+      toast.error(
+        "No se pudo analizar",
+        errorMessage(error, "Probá de nuevo en un momento.")
+      );
+      setStep("home"); // el texto queda en el buscador para corregirlo
     }
   };
 
@@ -413,96 +461,40 @@ export function FoodAnalyzer({
 
         <div className="space-y-6">
           {step === "home" && (
-            <div className="space-y-5 text-center">
-              {/* EL flujo principal: armar el plato con tus componentes
-                  guardados (proteína + carbo + verdura + bebida/fruta) y
-                  registrarlo todo junto de una. */}
-              <PlateComposer selectedDate={selectedDate} onLogged={finish} />
+            <div className="space-y-4">
+              {/* Un solo tipo de comida para todo: plato, guardadas, foto y texto. */}
+              <MealTypeChips value={mealType} onChange={setMealType} />
 
-              {/* Repetir algo ya cargado: 1 tap y queda registrado. Es el
-                  camino más corto y por eso va antes del alta de comida nueva. */}
-              {savedMeals.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3">
-                    <div className="h-px flex-1 bg-border" />
-                    <span className="text-xs text-muted-foreground">
-                      o repetí una que ya cargaste
-                    </span>
-                    <div className="h-px flex-1 bg-border" />
-                  </div>
-
-                  {savedMeals.length > 6 && (
+              {/* Un solo campo: busca en tus guardadas y, si no está, la IA
+                  analiza lo que escribiste. La cámara va al lado. */}
+              <div className="space-y-1">
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAnalyzeText();
+                  }}
+                >
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
-                      value={savedQuery}
-                      onChange={(e) => setSavedQuery(e.target.value)}
-                      placeholder="Buscar comida guardada…"
-                      className="h-9"
+                      aria-label="Buscar una comida guardada o describir una nueva"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Buscá o escribí lo que comiste"
+                      className="h-11 pl-9 text-base"
                     />
-                  )}
-
-                  <div className="max-h-52 space-y-1.5 overflow-y-auto text-left">
-                    {filteredSavedMeals.map((meal) => (
-                      <button
-                        key={meal.id}
-                        onClick={() => handleQuickAddSavedMeal(meal)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/60 active:scale-[0.99]"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm">
-                          {meal.name}
-                        </span>
-                        <span className="whitespace-nowrap text-xs text-muted-foreground">
-                          {Math.round(meal.totalCalories)} kcal
-                        </span>
-                      </button>
-                    ))}
-                    {filteredSavedMeals.length === 0 && (
-                      <p className="py-2 text-center text-xs text-muted-foreground">
-                        No hay comidas con ese nombre
-                      </p>
-                    )}
                   </div>
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                {savedMeals.length > 0 && (
-                  <div className="flex items-center gap-3">
-                    <div className="h-px flex-1 bg-border" />
-                    <span className="text-xs text-muted-foreground">
-                      Comida nueva?
-                    </span>
-                    <div className="h-px flex-1 bg-border" />
-                  </div>
-                )}
-                {/* Un tap abre la cámara: sin pantalla intermedia. */}
-                <div className="grid grid-cols-2 gap-2.5">
                   <Button
+                    type="button"
+                    variant="outline"
                     onClick={openCamera}
-                    className="flex h-auto w-full flex-col items-center gap-1.5 whitespace-normal p-4"
-                    variant="outline"
+                    aria-label="Sacarle una foto"
+                    className="h-11 w-11 shrink-0 p-0"
                   >
-                    <Camera className="h-6 w-6" />
-                    <div className="font-medium">Sacarle foto</div>
-                    <div className="text-xs font-normal text-muted-foreground">
-                      Plato, receta o etiqueta
-                    </div>
+                    <Camera className="h-5 w-5" />
                   </Button>
-
-                  <Button
-                    onClick={() => {
-                      setMode("text");
-                      setStep("compose");
-                    }}
-                    className="flex h-auto w-full flex-col items-center gap-1.5 whitespace-normal p-4"
-                    variant="outline"
-                  >
-                    <PenLine className="h-6 w-6" />
-                    <div className="font-medium">Describirla</div>
-                    <div className="text-xs font-normal text-muted-foreground">
-                      La IA calcula los macros
-                    </div>
-                  </Button>
-                </div>
+                </form>
                 <button
                   type="button"
                   onClick={openGallery}
@@ -511,13 +503,50 @@ export function FoodAnalyzer({
                   o elegí una foto de la galería
                 </button>
               </div>
+
+              {query.trim() ? (
+                <div className="space-y-2">
+                  <SavedMealList
+                    meals={filteredSavedMeals}
+                    onPick={handleQuickAddSavedMeal}
+                  />
+                  <Button onClick={handleAnalyzeText} className="h-auto w-full whitespace-normal py-3">
+                    <Sparkles className="mr-2 h-4 w-4 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      {filteredSavedMeals.length > 0
+                        ? "Es otra cosa: analizarla con IA"
+                        : `Analizar “${query.trim()}” con IA`}
+                    </span>
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  {/* El plato: proteína + carbo + verdura + bebida/fruta con
+                      tus componentes guardados, registrado como una comida. */}
+                  <PlateComposer
+                    selectedDate={selectedDate}
+                    onLogged={finish}
+                    mealType={mealType}
+                  />
+
+                  {savedMeals.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-muted-foreground">
+                        Tus guardadas (un toque y queda registrada)
+                      </div>
+                      <SavedMealList
+                        meals={orderedSavedMeals}
+                        onPick={handleQuickAddSavedMeal}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
           {step === "compose" && (
             <div className="space-y-4">
-              {mode === "photo" ? (
-                <>
                   <img
                     src={image}
                     alt="Foto de la comida"
@@ -536,25 +565,6 @@ export function FoodAnalyzer({
                       Opcional. Lo que escribas manda sobre lo que se ve.
                     </p>
                   </div>
-                </>
-              ) : (
-                <div>
-                  <Textarea
-                    aria-label="Qué comiste"
-                    autoFocus
-                    placeholder="Qué comiste? Ej: milanesa con puré y una coca"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={4}
-                    className="resize-none text-base"
-                  />
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Si sabés cantidades o cómo se cocinó, ponelo: la IA lo
-                    respeta. Si no, estima una porción normal y después la
-                    corregís.
-                  </p>
-                </div>
-              )}
 
               <MealTypeChips value={mealType} onChange={setMealType} />
 

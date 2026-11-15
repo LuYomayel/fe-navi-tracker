@@ -70,6 +70,7 @@ export function PlateComposer({
   composeMode = false,
   onCompose,
   initialMealType,
+  mealType: controlledMealType,
 }: {
   selectedDate?: Date;
   onLogged?: () => void;
@@ -80,12 +81,16 @@ export function PlateComposer({
     totals: { kcal: number; protein: number; carbs: number; fat: number }
   ) => void;
   initialMealType?: string;
+  /** Tipo de comida manejado por el padre: oculta los chips propios y el pie vacío. */
+  mealType?: string;
 }) {
   const [meals, setMeals] = useState<SavedMeal[]>([]);
   const [selected, setSelected] = useState<Record<string, SavedMeal[]>>({});
   const [pickerZone, setPickerZone] = useState<PlateComponent | null>(null);
   const [search, setSearch] = useState("");
-  const [mealType, setMealType] = useState("lunch");
+  const [ownMealType, setMealType] = useState("lunch");
+  const controlled = controlledMealType !== undefined;
+  const mealType = controlledMealType ?? ownMealType;
   const [logging, setLogging] = useState(false);
   const [newText, setNewText] = useState("");
   // Componentes nuevos analizándose con IA: una request por componente, en
@@ -286,7 +291,7 @@ export function PlateComposer({
       {quickMeals.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-xs font-semibold text-muted-foreground">
-            ⭐ Rápidas (van directo al plato)
+            Rápidas (van directo al plato)
           </div>
           <div className="flex gap-1.5 overflow-x-auto pb-1">
             {quickMeals.map((m) => (
@@ -307,7 +312,7 @@ export function PlateComposer({
 
       {/* El plato */}
       <div className="flex items-center justify-center gap-3">
-        <svg viewBox="0 0 200 200" className="h-52 w-52 drop-shadow-sm">
+        <svg viewBox="0 0 200 200" className="h-44 w-44 drop-shadow-sm sm:h-52 sm:w-52">
           <circle
             cx="100"
             cy="100"
@@ -538,9 +543,20 @@ export function PlateComposer({
         </div>
       )}
 
-      {/* Totales + tipo + CTA */}
-      <div className="space-y-3 border-t pt-3">
-        <div className={composeMode ? "hidden" : "flex gap-1.5 overflow-x-auto"}>
+      {/* Totales + tipo + CTA. Con el tipo manejado por el padre, el pie
+          aparece recién cuando hay algo en el plato (no ocupa lugar vacío). */}
+      <div
+        className={
+          controlled && allSelected.length === 0 && pending.length === 0
+            ? "hidden"
+            : "space-y-3 border-t pt-3"
+        }
+      >
+        <div
+          className={
+            composeMode || controlled ? "hidden" : "flex gap-1.5 overflow-x-auto"
+          }
+        >
           {MEAL_TYPES.map((t) => (
             <button
               key={t.value}
