@@ -7,7 +7,6 @@ import {
   Camera,
   Loader2,
   Plus,
-  Search,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,7 +25,6 @@ import {
   DetectedFood,
   FoodAnalysisResponse,
   NutritionAnalysis,
-  SavedMeal,
 } from "@/types";
 
 import { api } from "@/lib/api-client";
@@ -41,14 +39,6 @@ import { resizeDataUrl } from "@/lib/image-resize";
 import { PlateComposer } from "./PlateComposer";
 import { FoodItemsEditor, MealTotals, MealTypeChips } from "./FoodItemsEditor";
 import { toast } from "@/lib/toast-helper";
-
-// Normaliza texto para búsqueda sin acentos ni mayúsculas ("cafe" == "Café").
-const normalizeText = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
 
 interface FoodAnalyzerProps {
   isOpen: boolean;
@@ -72,33 +62,6 @@ const PORTIONS = [
   { label: "Porción y media", factor: 1.5 },
   { label: "Doble", factor: 2 },
 ];
-
-function SavedMealList({
-  meals,
-  onPick,
-}: {
-  meals: SavedMeal[];
-  onPick: (meal: SavedMeal) => void;
-}) {
-  if (meals.length === 0) return null;
-  return (
-    <div className="max-h-56 space-y-1.5 overflow-y-auto">
-      {meals.map((meal) => (
-        <button
-          key={meal.id}
-          type="button"
-          onClick={() => onPick(meal)}
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/60 active:scale-[0.99]"
-        >
-          <span className="min-w-0 flex-1 truncate text-sm">{meal.name}</span>
-          <span className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
-            {Math.round(meal.totalCalories)} kcal
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message && !error.message.startsWith("HTTP")
@@ -134,50 +97,21 @@ export function FoodAnalyzer({
   // Saved meals
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
-  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
-
-  // Más usadas primero (la comida que consumís siempre queda arriba),
-  // con lastUsedAt como desempate. Se muestran TODAS.
-  const orderedSavedMeals = useMemo(
-    () =>
-      [...savedMeals].sort(
-        (a, b) =>
-          (b.timesUsed ?? 0) - (a.timesUsed ?? 0) ||
-          new Date(b.lastUsedAt ?? 0).getTime() -
-            new Date(a.lastUsedAt ?? 0).getTime()
-      ),
-    [savedMeals]
-  );
-  const filteredSavedMeals = useMemo(() => {
-    const q = normalizeText(query);
-    if (!q) return orderedSavedMeals;
-    return orderedSavedMeals.filter((m) => normalizeText(m.name).includes(q));
-  }, [orderedSavedMeals, query]);
 
   const totals = useMemo(() => sumFoods(foods), [foods]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  // Al abrir: comidas guardadas + tipo de comida según la hora.
+  // Al abrir: tipo de comida según la hora.
   React.useEffect(() => {
     if (isOpen) {
-      loadSavedMeals();
       setMealType(mealTypeForHour(new Date().getHours()));
+      setPickerOpen(false);
     }
   }, [isOpen]);
-
-  const loadSavedMeals = async () => {
-    try {
-      const response = await api.savedMeals.getAll();
-      if (response.success) {
-        setSavedMeals(response.data as SavedMeal[]);
-      }
-    } catch (error) {
-      console.error("Error loading saved meals:", error);
-    }
-  };
 
   const notifyLogged = () => {
     // El +15 XP lo otorga el backend al crear la comida.
@@ -209,39 +143,6 @@ export function FoodAnalyzer({
     handleReset();
     onClose();
     onAnalysisSaved?.();
-  };
-
-  const handleQuickAddSavedMeal = async (meal: SavedMeal) => {
-    try {
-      const data: NutritionAnalysis = {
-        id: "default",
-        userId: "default",
-        date: getDateKey(selectedDate),
-        // Se registra en el tipo elegido arriba (lo comiste ahora), no en el
-        // tipo con el que se guardó la plantilla.
-        mealType,
-        foods: meal.foods,
-        totalCalories: meal.totalCalories,
-        macronutrients: meal.macronutrients,
-        aiConfidence: 1.0,
-        savedMealId: meal.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-
-      const apiResponse = await api.nutrition.createAnalysis(data);
-      if (!apiResponse.success) {
-        throw Error(apiResponse.message || "Error al guardar");
-      }
-
-      await api.savedMeals.use(meal.id);
-      notifyLogged();
-      toast.success(`${meal.name} agregada correctamente`);
-      finish();
-    } catch (error) {
-      console.error("Error adding saved meal:", error);
-      toast.error("Error", errorMessage(error, "No se pudo agregar la comida"));
-    }
   };
 
   // ── Foto ────────────────────────────────────────────────────────────
@@ -462,85 +363,61 @@ export function FoodAnalyzer({
         <div className="space-y-6">
           {step === "home" && (
             <div className="space-y-4">
-              {/* Un solo tipo de comida para todo: plato, guardadas, foto y texto. */}
-              <MealTypeChips value={mealType} onChange={setMealType} />
+              {/* Un solo tipo de comida para todo: plato, foto y texto. */}
+              {!pickerOpen && (
+                <MealTypeChips value={mealType} onChange={setMealType} />
+              )}
 
-              {/* Un solo campo: busca en tus guardadas y, si no está, la IA
-                  analiza lo que escribiste. La cámara va al lado. */}
-              <div className="space-y-1">
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAnalyzeText();
-                  }}
-                >
-                  <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              {/* El plato es el centro: todo lo guardado se arma y se
+                  registra desde acá. */}
+              <PlateComposer
+                selectedDate={selectedDate}
+                onLogged={finish}
+                mealType={mealType}
+                onPickerOpenChange={setPickerOpen}
+              />
+
+              {/* Otra cosa: algo que no tenés guardado va a la IA. */}
+              {!pickerOpen && (
+                <div className="space-y-1 border-t pt-4">
+                  <form
+                    className="flex gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAnalyzeText();
+                    }}
+                  >
                     <Input
-                      aria-label="Buscar una comida guardada o describir una nueva"
+                      aria-label="Describir una comida que no está guardada"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Buscá o escribí lo que comiste"
-                      className="h-11 pl-9 text-base"
+                      placeholder="Otra cosa? Escribila y la IA la calcula"
+                      className="h-11 flex-1 text-base"
                     />
-                  </div>
-                  <Button
+                    {query.trim() ? (
+                      <Button type="submit" aria-label="Analizar con IA" className="h-11 shrink-0">
+                        <Sparkles className="h-4 w-4" />
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={openCamera}
+                        aria-label="Sacarle una foto"
+                        className="h-11 w-11 shrink-0 p-0"
+                      >
+                        <Camera className="h-5 w-5" />
+                      </Button>
+                    )}
+                  </form>
+                  <button
                     type="button"
-                    variant="outline"
-                    onClick={openCamera}
-                    aria-label="Sacarle una foto"
-                    className="h-11 w-11 shrink-0 p-0"
+                    onClick={openGallery}
+                    className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                   >
-                    <Camera className="h-5 w-5" />
-                  </Button>
-                </form>
-                <button
-                  type="button"
-                  onClick={openGallery}
-                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                >
-                  o elegí una foto de la galería
-                </button>
-              </div>
-
-              {query.trim() ? (
-                <div className="space-y-2">
-                  <SavedMealList
-                    meals={filteredSavedMeals}
-                    onPick={handleQuickAddSavedMeal}
-                  />
-                  <Button onClick={handleAnalyzeText} className="h-auto w-full whitespace-normal py-3">
-                    <Sparkles className="mr-2 h-4 w-4 shrink-0" />
-                    <span className="min-w-0 break-words">
-                      {filteredSavedMeals.length > 0
-                        ? "Es otra cosa: analizarla con IA"
-                        : `Analizar “${query.trim()}” con IA`}
-                    </span>
-                  </Button>
+                    o elegí una foto de la galería
+                  </button>
                 </div>
-              ) : (
-                <>
-                  {/* El plato: proteína + carbo + verdura + bebida/fruta con
-                      tus componentes guardados, registrado como una comida. */}
-                  <PlateComposer
-                    selectedDate={selectedDate}
-                    onLogged={finish}
-                    mealType={mealType}
-                  />
-
-                  {savedMeals.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-muted-foreground">
-                        Tus guardadas (un toque y queda registrada)
-                      </div>
-                      <SavedMealList
-                        meals={orderedSavedMeals}
-                        onPick={handleQuickAddSavedMeal}
-                      />
-                    </div>
-                  )}
-                </>
               )}
             </div>
           )}
