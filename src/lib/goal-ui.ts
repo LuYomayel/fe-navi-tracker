@@ -207,3 +207,23 @@ export function monthTitle(key: string): string {
   const full = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
   return `${full[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}`;
 }
+
+const WEEKDAYS_SHORT = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+
+/** "mar 15 dic · 18:00" (suma el año si no es el actual). */
+export function fmtSessionWhen(date: string, time: string, today: string = todayKey()): string {
+  const wd = WEEKDAYS_SHORT[new Date(`${date}T12:00:00Z`).getUTCDay()];
+  return `${wd} ${fmtDate(date, today)} · ${time}`;
+}
+
+/** Cuántas sesiones crea una serie: los días elegidos, desde `start`, por `weeks` semanas. */
+export function countSeries(start: string, weekdays: number[], weeks: number): number {
+  if (weekdays.length === 0) return 1;
+  let n = 0;
+  const base = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
+  for (let i = 0; i < Math.max(1, weeks) * 7; i++) {
+    const js = new Date(base + i * 86_400_000).getUTCDay();
+    if (weekdays.includes((js + 6) % 7)) n++;
+  }
+  return n;
+}

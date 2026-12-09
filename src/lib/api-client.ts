@@ -42,6 +42,8 @@ import {
   GoalNode,
   GoalDetail,
   GoalTimelineItem,
+  GoalSession,
+  GoalSessionInput,
   GoalLinkables,
   GoalInput,
   BrainDumpItem,
@@ -1215,6 +1217,16 @@ export const api = {
     ) => apiClient.put("/goals/link", { type, id, goalId }),
     resyncCalendar: () =>
       apiClient.post<{ synced: number }>("/goals/calendar/resync"),
+    addSessions: (goalId: string, data: GoalSessionInput) =>
+      apiClient.post<GoalSession[]>(`/goals/${goalId}/sessions`, data),
+    updateSession: (
+      sessionId: string,
+      data: Partial<
+        Pick<GoalSession, "status" | "date" | "time" | "title" | "durationMin">
+      >,
+    ) => apiClient.put<GoalSession>(`/goals/sessions/${sessionId}`, data),
+    removeSession: (sessionId: string) =>
+      apiClient.delete(`/goals/sessions/${sessionId}`),
   },
   brainDump: {
     list: () => apiClient.get<BrainDumpItem[]>("/brain-dump"),

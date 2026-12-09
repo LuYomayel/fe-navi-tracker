@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { GoalNode } from "@/types";
 import {
   addMonths,
+  countSeries,
   daysBetween,
   fmtDate,
   fmtRemaining,
+  fmtSessionWhen,
   groupByHorizon,
   habitDays,
   metricLine,
@@ -140,5 +142,15 @@ describe("goal-ui", () => {
 
   it("monthTitle", () => {
     expect(monthTitle("2027-02")).toBe("Febrero 2027");
+  });
+
+  it("fmtSessionWhen muestra día de la semana, fecha y hora", () => {
+    expect(fmtSessionWhen("2026-12-15", "18:00", "2026-12-09")).toBe("mar 15 dic · 18:00");
+  });
+
+  it("countSeries cuenta las sesiones de una serie", () => {
+    expect(countSeries("2026-12-15", [], 4)).toBe(1);
+    expect(countSeries("2026-12-15", [1, 3], 3)).toBe(6);
+    expect(countSeries("2026-12-16", [1], 1)).toBe(1);
   });
 });

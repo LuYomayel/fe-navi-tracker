@@ -838,7 +838,7 @@ export interface CalendarEvent {
   endTime: string;
   allDay: boolean;
   color?: string;
-  source: "manual" | "google" | "goal";
+  source: "manual" | "google" | "goal" | "session";
   /** source "goal": el objetivo cuya fecha límite es este evento. */
   goalId?: string | null;
   syncedAt?: string;
@@ -1105,6 +1105,43 @@ export interface GoalDetail extends GoalNode {
   projects: GoalProject[];
   checkins: GoalCheckin[];
   contributions: GoalContribution[];
+  sessions: GoalSession[];
+  attendance: GoalAttendance;
+}
+
+export type GoalSessionStatus = "planned" | "done" | "missed";
+
+/** Sesión con día y hora de un objetivo (kinesiología, una clase). */
+export interface GoalSession {
+  id: string;
+  goalId: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+  durationMin: number;
+  location: string | null;
+  status: GoalSessionStatus;
+  note: string | null;
+}
+
+export interface GoalAttendance {
+  total: number;
+  done: number;
+  missed: number;
+  unmarked: number;
+  upcoming: number;
+  percent: number | null;
+}
+
+export interface GoalSessionInput {
+  title: string;
+  date: string;
+  time: string;
+  durationMin?: number;
+  location?: string;
+  /** 0 = lunes … 6 = domingo. Vacío = una sola sesión. */
+  weekdays?: number[];
+  weeks?: number;
 }
 
 export interface GoalTimelineItem {

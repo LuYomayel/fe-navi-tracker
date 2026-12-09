@@ -57,6 +57,7 @@ import GoalDialog from "./GoalDialog";
 import CheckinDialog from "./CheckinDialog";
 import HabitForGoalDialog, { type HabitFormData } from "./HabitForGoalDialog";
 import LinkExistingDialog, { type LinkKind } from "./LinkExistingDialog";
+import GoalSessions from "./GoalSessions";
 import AddContributionDialog from "./AddContributionDialog";
 import GoalContributionsList from "./GoalContributionsList";
 
@@ -468,6 +469,15 @@ export default function GoalDetail({ goalId }: { goalId: string }) {
           ))}
         </Card>
       </div>
+
+      {/* Sesiones con día y hora (kinesiología, clases) */}
+      <GoalSessions
+        goalId={goal.id}
+        goalName={goal.name}
+        sessions={goal.sessions ?? []}
+        attendance={goal.attendance}
+        run={run}
+      />
 
       {/* Tareas */}
       <div className="space-y-2">
