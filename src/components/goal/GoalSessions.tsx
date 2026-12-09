@@ -27,6 +27,9 @@ interface Props {
   goalName: string;
   sessions: GoalSession[];
   attendance?: GoalAttendance;
+  /** Solo en objetivos numéricos: si las "Fui" suman al avance (undefined = no aplica). */
+  countsToProgress?: boolean;
+  unit?: string | null;
   /** Corre una acción, avisa si falla y recarga el objetivo. */
   run: (fn: () => Promise<unknown>, okMsg?: string) => Promise<boolean>;
 }
@@ -35,7 +38,15 @@ interface Props {
  * Sesiones con día y hora de un objetivo: se cargan sueltas o en serie, van al
  * calendario (y a Google si está conectado) y se marca si fuiste o no.
  */
-export default function GoalSessions({ goalId, goalName, sessions, attendance, run }: Props) {
+export default function GoalSessions({
+  goalId,
+  goalName,
+  sessions,
+  attendance,
+  countsToProgress,
+  unit,
+  run,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const today = todayKey();
@@ -122,6 +133,42 @@ export default function GoalSessions({ goalId, goalName, sessions, attendance, r
           ? ` · fuiste a ${attendance.done} de ${attendance.done + attendance.missed}`
           : ""}
       </SecLabel>
+
+      {countsToProgress !== undefined && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={countsToProgress}
+          aria-label="Cada Fui suma al avance"
+          onClick={() =>
+            run(
+              () => api.goals.update(goalId, { sessionsCount: !countsToProgress }),
+              countsToProgress ? "Las sesiones ya no suman al avance" : "Cada “Fui” suma al avance",
+            )
+          }
+          className="flex w-full items-center justify-between gap-3 rounded-xl bg-muted/50 px-3 py-2.5 text-left text-sm"
+        >
+          <span>
+            <span className="font-medium">Cada “Fui” suma al avance</span>
+            <span className="block text-xs text-muted-foreground">
+              El número del objetivo sube solo{unit ? ` (${unit})` : ""}.
+            </span>
+          </span>
+          <span
+            className={cn(
+              "relative h-6 w-10 shrink-0 rounded-full transition-colors",
+              countsToProgress ? "bg-primary" : "bg-muted-foreground/30",
+            )}
+          >
+            <span
+              className={cn(
+                "absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all",
+                countsToProgress ? "left-[18px]" : "left-0.5",
+              )}
+            />
+          </span>
+        </button>
+      )}
 
       <Card className="divide-y divide-border/60 overflow-hidden">
         {sessions.length === 0 && (

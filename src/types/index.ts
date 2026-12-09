@@ -1032,6 +1032,8 @@ export interface Goal {
   targetValue?: number | null;
   currentValue?: number | null;
   calendarSync?: boolean;
+  /** Objetivo numérico: el valor sube solo con las sesiones marcadas "Fui". */
+  sessionsCount?: boolean;
   achievedAt?: string | null;
 }
 
@@ -1192,6 +1194,8 @@ export interface GoalInput {
   why?: string | null;
   description?: string | null;
   calendarSync?: boolean;
+  /** Objetivo numérico: el valor sube solo con las sesiones marcadas "Fui". */
+  sessionsCount?: boolean;
   status?: GoalStatus;
 }
 

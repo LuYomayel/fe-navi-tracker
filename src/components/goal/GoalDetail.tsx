@@ -476,6 +476,8 @@ export default function GoalDetail({ goalId }: { goalId: string }) {
         goalName={goal.name}
         sessions={goal.sessions ?? []}
         attendance={goal.attendance}
+        countsToProgress={goal.metricType === "number" ? !!goal.sessionsCount : undefined}
+        unit={goal.unit}
         run={run}
       />
 
