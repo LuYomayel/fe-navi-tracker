@@ -272,6 +272,14 @@ export default function DailyAgenda() {
                 </span>
                 {event.source === "google" ? (
                   <span className="flex-1 min-w-0 truncate">{event.title}</span>
+                ) : event.source === "goal" ? (
+                  // Fecha límite de un objetivo: se edita desde el objetivo.
+                  <Link
+                    href={`/objetivo?id=${event.goalId ?? ""}`}
+                    className="flex-1 min-w-0 truncate py-2 text-left"
+                  >
+                    {event.title}
+                  </Link>
                 ) : (
                   <button
                     type="button"
@@ -287,6 +295,10 @@ export default function DailyAgenda() {
                 {event.source === "google" ? (
                   <span className="text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300 px-1.5 rounded">
                     Google
+                  </span>
+                ) : event.source === "goal" ? (
+                  <span className="rounded bg-primary/12 px-1.5 text-[10px] font-semibold text-primary">
+                    Objetivo
                   </span>
                 ) : (
                   <div className="flex shrink-0 gap-0.5">

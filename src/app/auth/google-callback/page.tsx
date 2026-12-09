@@ -49,6 +49,9 @@ function GoogleCallbackContent() {
     api.calendar.google
       .callback(code)
       .then(() => {
+        // Recién conectado: subir a Google las fechas límite de los objetivos
+        // que ya estaban cargados. Best-effort, no frena el flujo.
+        api.goals.resyncCalendar().catch(() => undefined);
         setStatus("success");
         setTimeout(() => router.push("/calendar"), 1500);
       })

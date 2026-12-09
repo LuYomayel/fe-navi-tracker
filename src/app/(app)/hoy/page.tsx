@@ -24,6 +24,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { SummaryRow } from "@/components/ui/summary-row";
 import { NaviMascot } from "@/components/ui/navi-mascot";
 import GoalWidget from "@/components/goal/GoalWidget";
+import GoalsSummaryWidget from "@/components/goal/GoalsSummaryWidget";
 
 import {
   Sunrise,
@@ -321,6 +322,9 @@ export default function HoyPage() {
 
       {/* (4a-bis) Fondo de ahorro (Objetivo NZ) — null si no hay objetivo */}
       <GoalWidget />
+
+      {/* (4a-ter) Objetivos: activos, atrasados y próxima fecha */}
+      <GoalsSummaryWidget />
 
       {/* (4b) Gamificación unificada — tappable → /navi */}
       <Card

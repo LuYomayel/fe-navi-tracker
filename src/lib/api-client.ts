@@ -39,6 +39,13 @@ import {
   Goal,
   GoalContribution,
   GoalProgress,
+  GoalNode,
+  GoalDetail,
+  GoalTimelineItem,
+  GoalLinkables,
+  GoalInput,
+  BrainDumpItem,
+  BrainDumpStatus,
 } from "@/types";
 import { useAuthStore } from "@/modules/auth/store";
 
@@ -138,7 +145,11 @@ async function fetchAPI<T = unknown>(
           const errorMessage =
             Array.isArray(errorData.errors) && errorData.errors.length > 0
               ? errorData.errors.join(", ")
-              : errorData.message;
+              : // Un BadRequest con texto llega como errors: "motivo" y
+                // message: "Validation failed". El motivo es lo que sirve.
+                typeof errorData.errors === "string" && errorData.errors.trim()
+                ? errorData.errors
+                : errorData.message;
           throw new Error(errorMessage);
         }
 
@@ -1170,14 +1181,18 @@ export const api = {
   goals: {
     getAll: () => apiClient.get<Goal[]>("/goals"),
     getProgress: () => apiClient.get<GoalProgress>("/goals/progress"),
-    create: (data: {
-      name: string;
-      targetUsd: number;
-      description?: string;
-      targetDate?: string;
-      currentUsd?: number;
-      startDate?: string;
-    }) => apiClient.post<Goal>("/goals", data),
+    tree: (includeArchived = false) =>
+      apiClient.get<GoalNode[]>(
+        `/goals/tree${includeArchived ? "?archived=true" : ""}`,
+      ),
+    detail: (id: string) => apiClient.get<GoalDetail>(`/goals/${id}`),
+    timeline: () => apiClient.get<GoalTimelineItem[]>("/goals/timeline"),
+    linkables: () => apiClient.get<GoalLinkables>("/goals/linkables"),
+    create: (data: GoalInput & { currentUsd?: number }) =>
+      apiClient.post<Goal>("/goals", data),
+    update: (id: string, data: Partial<GoalInput>) =>
+      apiClient.put(`/goals/${id}`, data),
+    remove: (id: string) => apiClient.delete(`/goals/${id}`),
     contribute: (
       goalId: string,
       data: { amountUsd: number; description?: string; date?: string },
@@ -1186,6 +1201,30 @@ export const api = {
         `/goals/${goalId}/contributions`,
         data,
       ),
+    checkin: (
+      goalId: string,
+      data: { value: number; note?: string; date?: string },
+    ) => apiClient.post(`/goals/${goalId}/checkins`, data),
+    removeCheckin: (checkinId: string) =>
+      apiClient.delete(`/goals/checkins/${checkinId}`),
+    /** goalId null = desvincular. */
+    link: (
+      type: "habit" | "task" | "project",
+      id: string,
+      goalId: string | null,
+    ) => apiClient.put("/goals/link", { type, id, goalId }),
+    resyncCalendar: () =>
+      apiClient.post<{ synced: number }>("/goals/calendar/resync"),
+  },
+  brainDump: {
+    list: () => apiClient.get<BrainDumpItem[]>("/brain-dump"),
+    add: (text: string) =>
+      apiClient.post<BrainDumpItem[]>("/brain-dump", { text }),
+    update: (
+      id: string,
+      data: { content?: string; status?: BrainDumpStatus; goalId?: string | null },
+    ) => apiClient.put<BrainDumpItem>(`/brain-dump/${id}`, data),
+    remove: (id: string) => apiClient.delete(`/brain-dump/${id}`),
   },
 };
 

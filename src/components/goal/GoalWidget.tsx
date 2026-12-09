@@ -22,7 +22,7 @@ export default function GoalWidget() {
   const pct = Math.round(percentage);
 
   return (
-    <Link href="/objetivo" className="block">
+    <Link href={`/objetivo?id=${goal.id}`} className="block">
       <Card className="p-4 transition-transform active:scale-[0.99]">
         <div className="flex items-center gap-4">
           <CircularProgressRing

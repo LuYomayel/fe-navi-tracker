@@ -838,7 +838,9 @@ export interface CalendarEvent {
   endTime: string;
   allDay: boolean;
   color?: string;
-  source: "manual" | "google";
+  source: "manual" | "google" | "goal";
+  /** source "goal": el objetivo cuya fecha límite es este evento. */
+  goalId?: string | null;
   syncedAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -849,6 +851,11 @@ export interface GoogleCalendarStatus {
   syncEnabled: boolean;
   lastSyncAt?: string;
   calendarId?: string;
+  /** El backend tiene las credenciales de Google cargadas. */
+  configured?: boolean;
+  lastSyncError?: string | null;
+  /** El permiso venció o se revocó: hay que volver a conectar. */
+  needsReconnect?: boolean;
 }
 
 // ==========================================
@@ -983,6 +990,23 @@ export interface GoalContribution {
   createdAt?: string;
 }
 
+export type GoalStatus = "active" | "paused" | "achieved" | "archived";
+export type GoalHorizon = "short" | "medium" | "long" | "life";
+export type GoalMetricType =
+  | "money" // fondo en USD, con aportes
+  | "number" // un número que cargo a mano (kg levantados, materias)
+  | "weight" // sale solo del último peso registrado
+  | "checklist" // metas cumplidas + tareas hechas
+  | "habit" // constancia de los hábitos vinculados
+  | "boolean"; // hecho / no hecho
+export type GoalPaceStatus =
+  | "achieved"
+  | "overdue"
+  | "behind"
+  | "on_track"
+  | "ahead"
+  | "no_date";
+
 export interface Goal {
   id: string;
   userId: string;
@@ -992,10 +1016,146 @@ export interface Goal {
   currentUsd: number;
   startDate?: string | null; // YYYY-MM-DD
   targetDate?: string | null; // YYYY-MM-DD
-  status: "active" | "paused" | "achieved" | "archived";
+  status: GoalStatus;
   contributions?: GoalContribution[];
   createdAt?: string;
   updatedAt?: string;
+  // Objetivos generales (opcionales: la app vieja solo conocía el fondo)
+  parentId?: string | null;
+  area?: string | null;
+  horizon?: GoalHorizon;
+  emoji?: string | null;
+  why?: string | null;
+  metricType?: GoalMetricType;
+  unit?: string | null;
+  startValue?: number | null;
+  targetValue?: number | null;
+  currentValue?: number | null;
+  calendarSync?: boolean;
+  achievedAt?: string | null;
+}
+
+/** Objetivo con el avance ya calculado por el backend y sus metas adentro. */
+export interface GoalNode extends Goal {
+  horizon: GoalHorizon;
+  metricType: GoalMetricType;
+  percent: number; // 0-100
+  pace: {
+    status: GoalPaceStatus;
+    expectedPercent: number | null;
+    daysRemaining: number | null;
+  };
+  adherence: number | null;
+  horizons: GoalHorizon[]; // el propio + los de sus metas
+  children: GoalNode[];
+  counts: {
+    children: number;
+    childrenDone: number;
+    tasks: number;
+    tasksDone: number;
+    habits: number;
+    projects: number;
+  };
+}
+
+export interface GoalCheckin {
+  id: string;
+  goalId: string;
+  value: number;
+  note?: string | null;
+  date: string;
+}
+
+export interface GoalHabit {
+  id: string;
+  name: string;
+  color: string;
+  days: boolean[];
+  time?: string | null;
+  adherence: number | null; // % de los últimos 30 días
+  scheduled: number;
+  done: number;
+  doneToday: boolean;
+}
+
+export interface GoalTask {
+  id: string;
+  title: string;
+  dueDate?: string | null;
+  priority: string;
+  status: string;
+  completed: boolean;
+  projectId?: string | null;
+}
+
+export interface GoalProject {
+  id: string;
+  name: string;
+  emoji?: string | null;
+  color?: string | null;
+  status: string;
+  tasksTotal: number;
+  tasksDone: number;
+}
+
+export interface GoalDetail extends GoalNode {
+  ancestors: { id: string; name: string; emoji: string | null }[];
+  tasks: GoalTask[];
+  habits: GoalHabit[];
+  projects: GoalProject[];
+  checkins: GoalCheckin[];
+  contributions: GoalContribution[];
+}
+
+export interface GoalTimelineItem {
+  kind: "goal" | "meta" | "task";
+  id: string;
+  goalId: string;
+  rootId: string;
+  rootName: string;
+  title: string;
+  emoji: string | null;
+  date: string;
+  horizon: GoalHorizon;
+  percent: number | null;
+  paceStatus: GoalPaceStatus;
+}
+
+export interface GoalLinkables {
+  habits: { id: string; name: string; color: string; goalId: string | null }[];
+  tasks: { id: string; title: string; dueDate: string | null; goalId: string | null }[];
+  projects: { id: string; name: string; emoji: string | null; goalId: string | null }[];
+}
+
+export type BrainDumpStatus = "inbox" | "yes" | "later" | "no";
+
+export interface BrainDumpItem {
+  id: string;
+  content: string;
+  status: BrainDumpStatus;
+  goalId?: string | null;
+  goal?: { id: string; name: string; emoji: string | null } | null;
+  createdAt: string;
+}
+
+/** Lo que manda el form de alta/edición de un objetivo. */
+export interface GoalInput {
+  name: string;
+  emoji?: string | null;
+  area?: string | null;
+  horizon?: GoalHorizon;
+  parentId?: string | null;
+  metricType?: GoalMetricType;
+  unit?: string | null;
+  startValue?: number | null;
+  targetValue?: number | null;
+  targetUsd?: number;
+  startDate?: string | null;
+  targetDate?: string | null;
+  why?: string | null;
+  description?: string | null;
+  calendarSync?: boolean;
+  status?: GoalStatus;
 }
 
 export interface GoalProgress {

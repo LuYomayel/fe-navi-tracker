@@ -12,8 +12,8 @@ import {
   CalendarCheck,
   Star,
   Settings,
-  Plane,
   Printer,
+  Flag,
 } from "lucide-react";
 import { useAuthStore } from "../../auth/store";
 import { Button } from "@/components/ui/button";
@@ -40,7 +40,7 @@ const SECTIONS = [
   { id: "salud", label: "Salud", icon: Apple, path: "/salud" },
   { id: "habitos", label: "Hábitos", icon: Target, path: "/habitos" },
   { id: "plan", label: "Plan", icon: CalendarCheck, path: "/plan" },
-  { id: "objetivo", label: "Objetivo", icon: Plane, path: "/objetivo" },
+  { id: "objetivo", label: "Objetivos", icon: Flag, path: "/objetivo" },
   { id: "navi", label: "Navi", icon: Star, path: "/navi" },
 ];
 
