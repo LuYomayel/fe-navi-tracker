@@ -1238,6 +1238,47 @@ export const api = {
     ) => apiClient.put<BrainDumpItem>(`/brain-dump/${id}`, data),
     remove: (id: string) => apiClient.delete(`/brain-dump/${id}`),
   },
+
+  // Inglés: vocabulario con repaso espaciado (tipos en lib/english-ui.ts)
+  vocab: {
+    today: () => apiClient.get("/vocab/today"),
+    list: (params: { filter?: string; search?: string } = {}) => {
+      const q = new URLSearchParams();
+      if (params.filter) q.set("filter", params.filter);
+      if (params.search) q.set("search", params.search);
+      const qs = q.toString();
+      return apiClient.get(`/vocab/words${qs ? `?${qs}` : ""}`);
+    },
+    add: (data: Record<string, unknown>) => apiClient.post("/vocab/words", data),
+    update: (id: string, data: Record<string, unknown>) =>
+      apiClient.put(`/vocab/words/${id}`, data),
+    remove: (id: string) => apiClient.delete(`/vocab/words/${id}`),
+    review: (id: string, result: string) =>
+      apiClient.post(`/vocab/words/${id}/review`, { result }),
+    used: (id: string, data: { context?: string; note?: string; date?: string }) =>
+      apiClient.post(`/vocab/words/${id}/used`, data),
+    classPrep: (date?: string) =>
+      apiClient.get(`/vocab/class${date ? `?date=${date}` : ""}`),
+    saveClass: (data: {
+      classDate?: string | null;
+      source?: string;
+      words: Record<string, unknown>[];
+    }) => apiClient.post("/vocab/class", data),
+    extract: (data: { text?: string; images?: string[] }) =>
+      apiClient.post("/vocab/extract", data),
+    sentences: (terms: string[], context?: string) =>
+      apiClient.post("/vocab/sentences", { terms, context }),
+    challengeTopic: (topic: string) => apiClient.put("/vocab/challenge", { topic }),
+    challengeDone: (data: { usedWords: string[]; notes?: string }) =>
+      apiClient.post("/vocab/challenge/complete", data),
+    saveSettings: (data: Record<string, unknown>) =>
+      apiClient.put("/vocab/settings", data),
+    generateAudio: (word?: string) => apiClient.post("/vocab/audio", { word }),
+    pronunciation: (data: { wordId?: string; text?: string; audio: string }) =>
+      apiClient.post("/vocab/pronunciation", data),
+    pronunciationHistory: (wordId?: string) =>
+      apiClient.get(`/vocab/pronunciation${wordId ? `?wordId=${wordId}` : ""}`),
+  },
 };
 
 export default apiClient;

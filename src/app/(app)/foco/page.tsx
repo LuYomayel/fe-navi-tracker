@@ -494,7 +494,11 @@ export default function FocoPage() {
             )}
 
             {item.id === "ingles" && (
-              <div className="mt-2 flex justify-end gap-2">
+              <div className="mt-2 flex flex-wrap justify-end gap-2">
+                <Button size="sm" onClick={() => router.push("/ingles")}>
+                  <Languages size={14} className="mr-1" />
+                  Mis palabras
+                </Button>
                 {item.materialUrl && (
                   <Button size="sm" variant="outline" onClick={() => go(item)}>
                     <ExternalLink size={14} className="mr-1" />

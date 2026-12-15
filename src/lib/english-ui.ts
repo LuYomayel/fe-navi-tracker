@@ -1,0 +1,215 @@
+/** Textos y helpers puros de la pantalla Inglés. */
+
+export type WordStatus = "new" | "learning" | "mastered";
+export type ReviewResult = "good" | "ok" | "bad";
+export type UsageContext = "class" | "chat" | "work" | "other";
+
+export interface VocabWord {
+  id: string;
+  term: string;
+  kind: string;
+  sourcePhrase: string | null;
+  source: string | null;
+  meaning: string | null;
+  example: string | null;
+  sentences: string[] | null;
+  status: WordStatus;
+  step: number;
+  nextReviewDate: string | null;
+  addedDate: string;
+  classDate: string | null;
+  audioTermUrl: string | null;
+  audioPhraseUrl: string | null;
+  realUses?: number;
+  lastUsedDate?: string | null;
+  due?: boolean;
+}
+
+export interface VocabStats {
+  total: number;
+  byStatus: { new: number; learning: number; mastered: number };
+  dueToday: number;
+  reviews: { total: number; good: number; ok: number; bad: number };
+  recallPct: number | null;
+  usedReal: number;
+  realUsages: number;
+  usedPct: number | null;
+  perWeek: { weekStart: string; added: number }[];
+  challengesDone: number;
+  pronunciationAvg: number | null;
+}
+
+export interface SpeakingChallenge {
+  id: string;
+  weekStart: string;
+  topic: string;
+  words: string[];
+  minutes: number | null;
+  status: "pending" | "done";
+  usedWords: string[] | null;
+  notes: string | null;
+}
+
+export interface PhonemeOp {
+  expected: string | null;
+  heard: string | null;
+  status: "ok" | "close" | "wrong" | "missing" | "extra";
+}
+
+export interface PronunciationResult {
+  id: string;
+  text: string;
+  score: number;
+  detail: PhonemeOp[];
+  toPractice: { expected: string; heard: string | null }[];
+}
+
+export interface Candidate {
+  term: string;
+  kind: string;
+  phrase: string | null;
+  meaning: string | null;
+}
+
+export interface VocabToday {
+  due: VocabWord[];
+  yesterday: { date: string; words: VocabWord[] };
+  nextClass: { classDate: string | null; words: VocabWord[] };
+  challenge: SpeakingChallenge;
+  stats: VocabStats;
+  settings: {
+    habitId: string | null;
+    voiceId: string | null;
+    personalContext: string | null;
+    audioEnabled: boolean;
+  };
+}
+
+export const STATUS_LABEL: Record<WordStatus, string> = {
+  new: "Nueva",
+  learning: "Aprendiendo",
+  mastered: "Dominada",
+};
+
+export const KIND_LABEL: Record<string, string> = {
+  word: "palabra",
+  phrase: "frase",
+  phrasal_verb: "phrasal verb",
+  idiom: "idiom",
+  slang: "slang",
+};
+
+export const CONTEXTS: { value: UsageContext; label: string }[] = [
+  { value: "class", label: "En clase" },
+  { value: "chat", label: "En una charla" },
+  { value: "work", label: "En el trabajo" },
+  { value: "other", label: "Otro" },
+];
+
+export const RESULTS: { value: ReviewResult; label: string }[] = [
+  { value: "bad", label: "Mal" },
+  { value: "ok", label: "Más o menos" },
+  { value: "good", label: "Bien" },
+];
+
+/** Frase que se escucha y se practica: el ejemplo propio, o donde la leyó. */
+export function phraseOf(w: {
+  example?: string | null;
+  sentences?: string[] | null;
+  sourcePhrase?: string | null;
+}): string | null {
+  return w.example || w.sentences?.[0] || w.sourcePhrase || null;
+}
+
+export function scoreLabel(score: number): {
+  text: string;
+  tone: "good" | "mid" | "bad";
+} {
+  if (score >= 85) return { text: "Salió muy bien", tone: "good" };
+  if (score >= 60) return { text: "Bien, hay algo para pulir", tone: "mid" };
+  return { text: "Para practicar", tone: "bad" };
+}
+
+/** "2027-02-04" -> "jue 4 feb" */
+export function fmtShortDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, m - 1, d)
+    .toLocaleDateString("es-AR", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    })
+    .replace(/[.,]/g, "");
+}
+
+export function challengeTime(minutes: number | null): string {
+  if (!minutes) return "Sin reloj";
+  return `${minutes} minuto${minutes === 1 ? "" : "s"}`;
+}
+
+// ── Audio: de la grabación a lo que espera el backend (PCM mono 16 kHz) ──
+
+export const TARGET_RATE = 16000;
+
+export function mixToMono(channels: Float32Array[]): Float32Array {
+  if (channels.length === 1) return channels[0];
+  const out = new Float32Array(channels[0].length);
+  for (const ch of channels) {
+    for (let i = 0; i < out.length; i++) out[i] += ch[i] / channels.length;
+  }
+  return out;
+}
+
+/** Remuestreo lineal: alcanza para voz, y no depende de OfflineAudioContext. */
+export function resampleLinear(
+  src: Float32Array,
+  fromRate: number,
+  toRate: number,
+): Float32Array {
+  if (fromRate === toRate) return src;
+  const length = Math.floor((src.length * toRate) / fromRate);
+  const out = new Float32Array(length);
+  const ratio = fromRate / toRate;
+  for (let i = 0; i < length; i++) {
+    const pos = i * ratio;
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(i0 + 1, src.length - 1);
+    out[i] = src[i0] + (src[i1] - src[i0]) * (pos - i0);
+  }
+  return out;
+}
+
+/** Float32 little-endian en base64 (en tramos: un audio largo rompe la pila). */
+export function floatToBase64(samples: Float32Array): string {
+  const bytes = new Uint8Array(
+    samples.buffer,
+    samples.byteOffset,
+    samples.byteLength,
+  );
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/** Blob grabado -> base64 de PCM mono 16 kHz. Solo en el navegador. */
+export async function blobToPcmBase64(blob: Blob): Promise<string> {
+  const Ctx: typeof AudioContext =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  const ctx = new Ctx();
+  try {
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const channels = Array.from({ length: decoded.numberOfChannels }, (_, i) =>
+      decoded.getChannelData(i),
+    );
+    return floatToBase64(
+      resampleLinear(mixToMono(channels), decoded.sampleRate, TARGET_RATE),
+    );
+  } finally {
+    ctx.close().catch(() => undefined);
+  }
+}

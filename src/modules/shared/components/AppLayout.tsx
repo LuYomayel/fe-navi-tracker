@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
+  Languages,
   LogOut,
   Moon,
   Sun,
@@ -177,6 +178,12 @@ export default function AppLayout({ children }: AppLayoutProps) {
                     <Link href="/negocio">
                       <Printer className="mr-2 h-4 w-4" />
                       LY Juegos
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/ingles">
+                      <Languages className="mr-2 h-4 w-4" />
+                      Inglés
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>

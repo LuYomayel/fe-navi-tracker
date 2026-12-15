@@ -1,0 +1,195 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Mic, Play, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api-client";
+import { toast } from "@/lib/toast-helper";
+import { cn } from "@/lib/utils";
+import {
+  blobToPcmBase64,
+  scoreLabel,
+  type PronunciationResult,
+} from "@/lib/english-ui";
+import AudioButton from "./AudioButton";
+
+const MAX_MS = 15000;
+
+const TONE: Record<string, string> = {
+  good: "text-success",
+  mid: "text-warning",
+  bad: "text-destructive",
+};
+
+const CHIP: Record<string, string> = {
+  ok: "bg-success/15 text-success",
+  close: "bg-warning/15 text-warning",
+  wrong: "bg-destructive/15 text-destructive",
+  missing: "bg-destructive/15 text-destructive line-through",
+  extra: "bg-muted text-muted-foreground",
+};
+
+/**
+ * Escuchás cómo se dice, te grabás, te escuchás y comparás. Además la app
+ * marca qué sonidos salieron y cuáles practicar (guía, no nota exacta).
+ */
+export default function PronunciationPractice({
+  text,
+  wordId,
+  audioUrl,
+}: {
+  text: string;
+  wordId?: string;
+  audioUrl: string | null;
+}) {
+  const [recording, setRecording] = useState(false);
+  const [mine, setMine] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<PronunciationResult | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      recorder.current?.stream.getTracks().forEach((t) => t.stop());
+      if (mine) URL.revokeObjectURL(mine);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const evaluate = async (blob: Blob) => {
+    setChecking(true);
+    try {
+      const audio = await blobToPcmBase64(blob);
+      const res = await api.vocab.pronunciation({ wordId, text, audio });
+      setResult(res.data as PronunciationResult);
+    } catch (e) {
+      toast.error("No se pudo evaluar", (e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const start = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Este dispositivo no deja grabar desde acá");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        if (!blob.size) return;
+        setMine((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(blob);
+        });
+        evaluate(blob);
+      };
+      recorder.current = rec;
+      setResult(null);
+      rec.start();
+      setRecording(true);
+      timer.current = setTimeout(() => stop(), MAX_MS);
+    } catch {
+      toast.error("No pude usar el micrófono", "Revisá el permiso del navegador");
+    }
+  };
+
+  const stop = () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  };
+
+  const label = result ? scoreLabel(result.score) : null;
+
+  return (
+    <div className="space-y-3 rounded-xl bg-muted/50 p-3">
+      <div className="flex items-center gap-2">
+        <AudioButton url={audioUrl} label="Escuchar cómo se dice" />
+        <div lang="en" className="min-w-0 flex-1 break-words text-[15px] font-medium">
+          {text}
+        </div>
+      </div>
+
+      <div className="flex gap-2">
+        <Button
+          variant={recording ? "destructive" : "default"}
+          className="h-11 flex-1"
+          onClick={recording ? stop : start}
+          disabled={checking}
+        >
+          {recording ? (
+            <>
+              <Square /> Parar
+            </>
+          ) : (
+            <>
+              <Mic /> {mine ? "Grabar de nuevo" : "Grabarme"}
+            </>
+          )}
+        </Button>
+        {mine && !recording && (
+          <Button
+            variant="outline"
+            className="h-11"
+            onClick={() => new Audio(mine).play().catch(() => undefined)}
+          >
+            <Play /> Escucharme
+          </Button>
+        )}
+      </div>
+
+      {checking && (
+        <p className="text-[13px] text-muted-foreground">
+          Comparando los sonidos…
+        </p>
+      )}
+
+      {result && label && (
+        <div className="space-y-2">
+          <div className="flex items-baseline gap-2">
+            <span className={cn("font-mono text-2xl font-bold tabular-nums", TONE[label.tone])}>
+              {result.score}
+            </span>
+            <span className="text-[14px] font-medium">{label.text}</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {result.detail.map((op, i) => (
+              <span
+                key={i}
+                className={cn(
+                  "rounded-md px-1.5 py-0.5 font-mono text-[13px]",
+                  CHIP[op.status],
+                )}
+                title={op.heard && op.heard !== op.expected ? `sonó ${op.heard}` : undefined}
+              >
+                {op.expected ?? `+${op.heard}`}
+              </span>
+            ))}
+          </div>
+          {result.toPractice.length > 0 && (
+            <p className="text-[13px] text-muted-foreground">
+              A practicar:{" "}
+              {result.toPractice
+                .map((p) =>
+                  p.heard ? `/${p.expected}/ (sonó /${p.heard}/)` : `/${p.expected}/ (faltó)`,
+                )
+                .join(", ")}
+            </p>
+          )}
+          <p className="text-[11px] text-muted-foreground">
+            Es una guía automática: fiate primero de tu oído al compararte con el audio.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
