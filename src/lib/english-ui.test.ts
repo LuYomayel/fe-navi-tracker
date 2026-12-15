@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  todaySummary,
+  scoreTrend,
   floatToBase64,
   mixToMono,
   resampleLinear,
@@ -68,5 +70,49 @@ describe("english-ui", () => {
     expect(phraseOf({ sentences: ["Own"], sourcePhrase: "Book" })).toBe("Own");
     expect(phraseOf({ sourcePhrase: "Book" })).toBe("Book");
     expect(phraseOf({})).toBeNull();
+  });
+});
+
+describe("todaySummary", () => {
+  it("con repaso pendiente lo pone primero", () => {
+    expect(todaySummary({ due: 3, yesterday: 2, classWords: 0, total: 10 })).toEqual({
+      title: "3 para repasar",
+      subtitle: "2 de ayer para armar frases",
+    });
+  });
+  it("una sola palabra va en singular", () => {
+    expect(todaySummary({ due: 1, yesterday: 0, classWords: 0, total: 4 }).title).toBe(
+      "1 para repasar",
+    );
+  });
+  it("sin repaso pero con clase preparada", () => {
+    expect(todaySummary({ due: 0, yesterday: 0, classWords: 5, total: 9 })).toEqual({
+      title: "Repaso al día",
+      subtitle: "5 preparadas para la clase",
+    });
+  });
+  it("sin nada cargado invita a empezar", () => {
+    expect(todaySummary({ due: 0, yesterday: 0, classWords: 0, total: 0 })).toEqual({
+      title: "Cargá tu primera palabra",
+      subtitle: "Leé 15 minutos y anotá lo nuevo",
+    });
+  });
+  it("todo al día", () => {
+    expect(todaySummary({ due: 0, yesterday: 0, classWords: 0, total: 7 })).toEqual({
+      title: "Repaso al día",
+      subtitle: "7 guardadas · anotá las de hoy",
+    });
+  });
+});
+
+describe("scoreTrend", () => {
+  it("ordena del más viejo al más nuevo y dice cuánto cambió", () => {
+    expect(scoreTrend([{ score: 90 }, { score: 70 }, { score: 60 }])).toEqual({
+      scores: [60, 70, 90],
+      delta: 30,
+    });
+  });
+  it("con un solo intento no hay cambio que mostrar", () => {
+    expect(scoreTrend([{ score: 80 }])).toEqual({ scores: [80], delta: null });
   });
 });

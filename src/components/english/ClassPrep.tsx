@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FileUp, GraduationCap, Sparkles } from "lucide-react";
+import { Check, FileUp, GraduationCap, Mic, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,10 +13,13 @@ import { toast } from "@/lib/toast-helper";
 import { cn } from "@/lib/utils";
 import {
   KIND_LABEL,
+  blobToBase64,
   fmtShortDate,
   type Candidate,
+  type VoiceNoteResult,
   type VocabWord,
 } from "@/lib/english-ui";
+import { useRecorder } from "./useRecorder";
 import AudioButton from "./AudioButton";
 import WordDialog from "./WordDialog";
 
@@ -70,6 +73,41 @@ export default function ClassPrep({
   const [context, setContext] = useState(personalContext ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [selected, setSelected] = useState<VocabWord | null>(null);
+
+  const [note, setNote] = useState<VoiceNoteResult | null>(null);
+  const [noting, setNoting] = useState(false);
+  const [justUsed, setJustUsed] = useState<string[]>([]);
+
+  // Después de la clase: una nota de voz corta marca lo que usaste.
+  const sendNote = async (blob: Blob) => {
+    setNoting(true);
+    try {
+      const res = await api.vocab.voiceNote({
+        audio: await blobToBase64(blob),
+        mime: blob.type || "audio/webm",
+        context: "class",
+      });
+      const data = res.data as VoiceNoteResult;
+      setNote(data);
+      if (data.marked.length) onChanged();
+    } catch (e) {
+      toast.error("No se pudo escuchar la nota", (e as Error).message);
+    } finally {
+      setNoting(false);
+    }
+  };
+  const recorder = useRecorder(sendNote, 120000);
+
+  const markUsed = async (w: VocabWord) => {
+    try {
+      await api.vocab.used(w.id, { context: "class" });
+      setJustUsed((u) => [...u, w.id]);
+      toast.success(`Anotada: ${w.term}`);
+      onChanged();
+    } catch (e) {
+      toast.error("No se pudo anotar", (e as Error).message);
+    }
+  };
 
   const reset = () => {
     setCandidates(null);
@@ -286,6 +324,60 @@ export default function ClassPrep({
         </Card>
       )}
 
+      {nextClass.words.length > 0 && (
+        <Card className="space-y-3 p-4">
+          <div>
+            <div className="text-[15px] font-semibold">Después de la clase</div>
+            <div className="text-[13px] text-muted-foreground">
+              Contá en una nota de voz cuáles usaste y cómo, o tocá “La usé” en
+              cada una.
+            </div>
+          </div>
+          <Button
+            size="xl"
+            variant={recorder.recording ? "destructive" : "tonal"}
+            disabled={noting}
+            onClick={recorder.recording ? recorder.stop : recorder.start}
+          >
+            {recorder.recording ? (
+              <>
+                <Square /> Listo
+              </>
+            ) : (
+              <>
+                <Mic /> {noting ? "Escuchando…" : "Contar por voz qué usé"}
+              </>
+            )}
+          </Button>
+          {recorder.error && (
+            <p className="text-[13px] text-destructive">{recorder.error}</p>
+          )}
+          {note && (
+            <div className="space-y-1 rounded-xl bg-muted/50 p-3 text-[14px]">
+              {note.marked.length ? (
+                <>
+                  <div className="font-semibold">
+                    Anotadas como usadas: {note.marked.length}
+                  </div>
+                  {note.marked.map((m) => (
+                    <div key={m.term} lang="en">
+                      <span className="font-medium">{m.term}</span>
+                      {m.note ? (
+                        <span className="text-muted-foreground"> · {m.note}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <div className="text-muted-foreground">
+                  No reconocí ninguna de tus palabras guardadas en la nota.
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       <div className="space-y-2">
         <div className="px-0.5 text-xs font-semibold uppercase tracking-[0.04em] text-muted-foreground">
           {nextClass.classDate
@@ -318,10 +410,21 @@ export default function ClassPrep({
                   </div>
                 ))}
               </button>
-              <AudioButton
-                url={w.audioPhraseUrl ?? w.audioTermUrl}
-                label={`Escuchar ${w.term}`}
-              />
+              <div className="flex shrink-0 flex-col items-end gap-2">
+                <AudioButton
+                  url={w.audioPhraseUrl ?? w.audioTermUrl}
+                  label={`Escuchar ${w.term}`}
+                />
+                <Button
+                  size="sm"
+                  variant={justUsed.includes(w.id) || w.realUses ? "tonal" : "outline"}
+                  onClick={() => markUsed(w)}
+                  aria-label={`Marcar ${w.term} como usada`}
+                >
+                  <Check />
+                  {w.realUses ? `${w.realUses}×` : "La usé"}
+                </Button>
+              </div>
             </Card>
           ))
         )}

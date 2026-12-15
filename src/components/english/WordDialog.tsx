@@ -21,6 +21,7 @@ import {
   STATUS_LABEL,
   fmtShortDate,
   phraseOf,
+  scoreTrend,
   type UsageContext,
   type VocabWord,
 } from "@/lib/english-ui";
@@ -49,6 +50,9 @@ export default function WordDialog({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [trend, setTrend] = useState<{ scores: number[]; delta: number | null } | null>(
+    null,
+  );
 
   useEffect(() => {
     setCurrent(word);
@@ -65,6 +69,33 @@ export default function WordDialog({
       });
     }
   }, [word]);
+
+  // Evolución de la pronunciación de la palabra sola (los intentos con la
+  // frase entera no se comparan con los de la palabra).
+  const wordId = word?.id;
+  const term = word?.term;
+  const [trendTick, setTrendTick] = useState(0);
+  useEffect(() => {
+    if (!wordId) {
+      setTrend(null);
+      return;
+    }
+    let cancelled = false;
+    api.vocab
+      .pronunciationHistory(wordId)
+      .then((res) => {
+        if (cancelled) return;
+        const all = (res.data as { score: number; text: string }[]) ?? [];
+        const same = all.filter(
+          (a) => a.text.trim().toLowerCase() === term?.trim().toLowerCase(),
+        );
+        setTrend(scoreTrend(same.slice(0, 12)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [wordId, term, trendTick]);
 
   if (!current) return null;
   const set = (k: keyof typeof form, v: string) =>
@@ -134,6 +165,7 @@ export default function WordDialog({
               text={current.term}
               wordId={current.id}
               audioUrl={current.audioTermUrl}
+              onScored={() => setTrendTick((t) => t + 1)}
             />
             {phrase && (
               <PronunciationPractice
@@ -142,6 +174,38 @@ export default function WordDialog({
                 wordId={current.id}
                 audioUrl={current.audioPhraseUrl}
               />
+            )}
+            {trend && trend.scores.length > 0 && (
+              <div className="rounded-xl bg-muted/50 p-3">
+                <div className="flex items-baseline justify-between text-[13px]">
+                  <span className="font-medium">Tus intentos con la palabra</span>
+                  {trend.delta !== null && trend.delta !== 0 && (
+                    <span
+                      className={cn(
+                        "font-semibold tabular-nums",
+                        trend.delta >= 0 ? "text-success" : "text-destructive",
+                      )}
+                    >
+                      {trend.delta >= 0 ? "+" : ""}
+                      {trend.delta} desde el primero
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex h-12 items-end gap-1" role="img" aria-label={`Puntajes: ${trend.scores.join(", ")}`}>
+                  {trend.scores.map((sc, i) => (
+                    <div key={i} className="flex flex-1 flex-col items-center gap-0.5">
+                      <div
+                        className={cn(
+                          "w-full rounded-t-sm",
+                          sc >= 85 ? "bg-success" : sc >= 60 ? "bg-warning" : "bg-destructive",
+                        )}
+                        style={{ height: `${Math.max(3, (sc / 100) * 34)}px` }}
+                      />
+                      <span className="text-[9px] tabular-nums text-muted-foreground">{sc}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </section>
 

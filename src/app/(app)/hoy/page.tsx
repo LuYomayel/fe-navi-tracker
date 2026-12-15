@@ -24,6 +24,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { SummaryRow } from "@/components/ui/summary-row";
 import { NaviMascot } from "@/components/ui/navi-mascot";
 import GoalWidget from "@/components/goal/GoalWidget";
+import EnglishTodayWidget from "@/components/english/EnglishTodayWidget";
 import GoalsSummaryWidget from "@/components/goal/GoalsSummaryWidget";
 
 import {
@@ -319,6 +320,9 @@ export default function HoyPage() {
           tone="warning"
         />
       </div>
+
+      {/* (4a-0) Inglés: repaso del día, un toque para entrar */}
+      <EnglishTodayWidget />
 
       {/* (4a-bis) Fondo de ahorro (Objetivo NZ) — null si no hay objetivo */}
       <GoalWidget />

@@ -1271,6 +1271,10 @@ export const api = {
     challengeTopic: (topic: string) => apiClient.put("/vocab/challenge", { topic }),
     challengeDone: (data: { usedWords: string[]; notes?: string }) =>
       apiClient.post("/vocab/challenge/complete", data),
+    challengeAudio: (data: { audio: string; mime: string }) =>
+      apiClient.post("/vocab/challenge/audio", data),
+    voiceNote: (data: { audio: string; mime: string; context?: string }) =>
+      apiClient.post("/vocab/voice-note", data),
     saveSettings: (data: Record<string, unknown>) =>
       apiClient.put("/vocab/settings", data),
     generateAudio: (word?: string) => apiClient.post("/vocab/audio", { word }),

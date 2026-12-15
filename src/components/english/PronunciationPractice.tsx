@@ -37,10 +37,13 @@ export default function PronunciationPractice({
   text,
   wordId,
   audioUrl,
+  onScored,
 }: {
   text: string;
   wordId?: string;
   audioUrl: string | null;
+  /** Avisa que se guardó un intento nuevo (para refrescar la evolución). */
+  onScored?: () => void;
 }) {
   const [recording, setRecording] = useState(false);
   const [mine, setMine] = useState<string | null>(null);
@@ -65,6 +68,7 @@ export default function PronunciationPractice({
       const audio = await blobToPcmBase64(blob);
       const res = await api.vocab.pronunciation({ wordId, text, audio });
       setResult(res.data as PronunciationResult);
+      onScored?.();
     } catch (e) {
       toast.error("No se pudo evaluar", (e as Error).message);
     } finally {

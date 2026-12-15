@@ -213,3 +213,68 @@ export async function blobToPcmBase64(blob: Blob): Promise<string> {
     ctx.close().catch(() => undefined);
   }
 }
+
+/** Texto de la tarjeta de inglés en /hoy: lo que toca hacer primero. */
+export function todaySummary(s: {
+  due: number;
+  yesterday: number;
+  classWords: number;
+  total: number;
+}): { title: string; subtitle: string } {
+  if (s.due > 0) {
+    return {
+      title: `${s.due} para repasar`,
+      subtitle: s.yesterday
+        ? `${s.yesterday} de ayer para armar frases`
+        : "Te lleva un par de minutos",
+    };
+  }
+  if (!s.total) {
+    return {
+      title: "Cargá tu primera palabra",
+      subtitle: "Leé 15 minutos y anotá lo nuevo",
+    };
+  }
+  return {
+    title: "Repaso al día",
+    subtitle: s.classWords
+      ? `${s.classWords} preparadas para la clase`
+      : `${s.total} guardadas · anotá las de hoy`,
+  };
+}
+
+/** Intentos de pronunciación (del más nuevo al más viejo) -> evolución. */
+export function scoreTrend(attempts: { score: number }[]): {
+  scores: number[];
+  delta: number | null;
+} {
+  const scores = attempts.map((a) => a.score).reverse();
+  return {
+    scores,
+    delta: scores.length > 1 ? scores[scores.length - 1] - scores[0] : null,
+  };
+}
+
+/** Blob grabado -> base64 del archivo tal cual (para transcribir). */
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+export interface SpeakingResult {
+  transcript: string;
+  usedWords: string[];
+  suggestions: { said: string; better: string }[];
+  summary: string | null;
+}
+
+export interface VoiceNoteResult {
+  transcript: string;
+  marked: { term: string; note: string | null }[];
+  usedReal: number | null;
+}
