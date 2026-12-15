@@ -47,6 +47,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>NaviTracker usa la cámara para sacar fotos de tus comidas y análisis corporales.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>NaviTracker usa el micrófono para que te grabes y practiques la pronunciación en inglés.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>NaviTracker accede a tus fotos para analizar comidas y registrar tu progreso.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
