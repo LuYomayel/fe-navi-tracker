@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Card,
   CardHeader,
@@ -35,6 +36,11 @@ interface BriefingContent {
   tasks: { title: string; priority?: string; done: boolean }[];
   hydration: { glasses: number } | null;
   goal: { name?: string; percentage: number; remainingUsd: number } | null;
+  english?: {
+    yesterday: { term: string; phrase: string | null; meaning: string | null }[];
+    due: number;
+    classToday: { term: string; sentences: string[] }[];
+  } | null;
 }
 
 interface Briefing {
@@ -201,6 +207,57 @@ export default function BriefingPage() {
               )}
             </CardContent>
           </Card>
+
+          {c.english && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">🇬🇧 Inglés</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                {c.english.classToday.length > 0 && (
+                  <div>
+                    <p className="font-medium">Hoy hay clase. Para usar:</p>
+                    <ul className="mt-1 space-y-1 text-muted-foreground">
+                      {c.english.classToday.map((w) => (
+                        <li key={w.term}>
+                          <span lang="en" className="font-medium text-foreground">
+                            {w.term}
+                          </span>
+                          {w.sentences[0] ? (
+                            <span lang="en"> · {w.sentences[0]}</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {c.english.yesterday.length > 0 && (
+                  <div>
+                    <p className="font-medium">
+                      Palabras de ayer: armá una frase con cada una
+                    </p>
+                    <ul className="mt-1 space-y-1 text-muted-foreground">
+                      {c.english.yesterday.map((w) => (
+                        <li key={w.term}>
+                          <span lang="en" className="font-medium text-foreground">
+                            {w.term}
+                          </span>
+                          {w.meaning ? ` · ${w.meaning}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <Button asChild size="sm">
+                  <Link href="/ingles">
+                    {c.english.due > 0
+                      ? `Repasar ${c.english.due} ahora`
+                      : "Abrir Inglés"}
+                  </Link>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
           {c.tickets && (
             <Card>
