@@ -21,17 +21,15 @@ const TONE: Record<string, string> = {
   bad: "text-destructive",
 };
 
-const CHIP: Record<string, string> = {
+const WORD: Record<string, string> = {
   ok: "bg-success/15 text-success",
   close: "bg-warning/15 text-warning",
-  wrong: "bg-destructive/15 text-destructive",
-  missing: "bg-destructive/15 text-destructive line-through",
-  extra: "bg-muted text-muted-foreground",
+  practice: "bg-destructive/15 text-destructive",
 };
 
 /**
  * Escuchás cómo se dice, te grabás, te escuchás y comparás. Además la app
- * marca qué sonidos salieron y cuáles practicar (guía, no nota exacta).
+ * marca qué palabras salieron y explica en castellano cómo decir las otras.
  */
 export default function PronunciationPractice({
   text,
@@ -153,44 +151,62 @@ export default function PronunciationPractice({
 
       {checking && (
         <p className="text-[13px] text-muted-foreground">
-          Comparando los sonidos…
+          Escuchando cómo lo dijiste…
         </p>
       )}
 
-      {result && label && (
-        <div className="space-y-2">
+      {result?.unclear && (
+        <p className="text-[14px]">
+          No se entendió bien la grabación. Probá de nuevo, más cerca del
+          micrófono y sin ruido.
+        </p>
+      )}
+
+      {result && label && !result.unclear && (
+        <div className="space-y-3">
           <div className="flex items-baseline gap-2">
             <span className={cn("font-mono text-2xl font-bold tabular-nums", TONE[label.tone])}>
               {result.score}
             </span>
             <span className="text-[14px] font-medium">{label.text}</span>
           </div>
-          <div className="flex flex-wrap gap-1">
-            {result.detail.map((op, i) => (
-              <span
-                key={i}
-                className={cn(
-                  "rounded-md px-1.5 py-0.5 font-mono text-[13px]",
-                  CHIP[op.status],
-                )}
-                title={op.heard && op.heard !== op.expected ? `sonó ${op.heard}` : undefined}
-              >
-                {op.expected ?? `+${op.heard}`}
-              </span>
-            ))}
-          </div>
-          {result.toPractice.length > 0 && (
-            <p className="text-[13px] text-muted-foreground">
-              A practicar:{" "}
-              {result.toPractice
-                .map((p) =>
-                  p.heard ? `/${p.expected}/ (sonó /${p.heard}/)` : `/${p.expected}/ (faltó)`,
-                )
-                .join(", ")}
+
+          <div>
+            <div lang="en" className="flex flex-wrap gap-1">
+              {result.words.map((w, i) => (
+                <span
+                  key={i}
+                  className={cn("rounded-md px-1.5 py-0.5 text-[15px] font-medium", WORD[w.status])}
+                >
+                  {w.word}
+                </span>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">
+              Verde: salió · Amarillo: casi · Rojo: a practicar
             </p>
-          )}
+          </div>
+
+          {result.tips.map((t) => (
+            <div key={t.word} className="space-y-1 rounded-lg bg-card p-3 text-[14px]">
+              <div lang="en" className="font-semibold">
+                {t.word}
+              </div>
+              {t.sounded && (
+                <div className="text-muted-foreground">
+                  Te salió parecido a “{t.sounded}”
+                </div>
+              )}
+              <div>
+                Decilo así: <span className="font-semibold">{t.say}</span>
+              </div>
+              {t.tip && <p>{t.tip}</p>}
+            </div>
+          ))}
+
           <p className="text-[11px] text-muted-foreground">
-            Es una guía automática: fiate primero de tu oído al compararte con el audio.
+            Es una guía automática y puede equivocarse: comparate también de oído
+            con el audio.
           </p>
         </div>
       )}

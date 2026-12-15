@@ -50,18 +50,22 @@ export interface SpeakingChallenge {
   notes: string | null;
 }
 
-export interface PhonemeOp {
-  expected: string | null;
-  heard: string | null;
-  status: "ok" | "close" | "wrong" | "missing" | "extra";
-}
-
 export interface PronunciationResult {
   id: string;
   text: string;
   score: number;
-  detail: PhonemeOp[];
-  toPractice: { expected: string; heard: string | null }[];
+  /** La grabación no se entendió: conviene repetirla, no corregirla. */
+  unclear: boolean;
+  words: { word: string; status: "ok" | "close" | "practice" }[];
+  /** En castellano, escrito como se lee. Nunca símbolos fonéticos. */
+  tips: PronunciationTip[];
+}
+
+export interface PronunciationTip {
+  word: string;
+  sounded: string | null;
+  say: string;
+  tip: string | null;
 }
 
 export interface Candidate {
