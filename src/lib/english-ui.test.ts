@@ -9,7 +9,31 @@ import {
   fmtShortDate,
   challengeTime,
   phraseOf,
+  savedWordToast,
 } from "./english-ui";
+
+describe("savedWordToast", () => {
+  it("palabra nueva: muestra el significado que se guardo", () => {
+    expect(savedWordToast(true, { term: "albeit", meaning: "aunque, si bien" })).toEqual({
+      title: "Guardada: albeit",
+      description: "aunque, si bien",
+    });
+  });
+
+  it("si no hubo significado avisa que se completa despues", () => {
+    expect(savedWordToast(true, { term: "arvo", meaning: null })).toEqual({
+      title: "Guardada: arvo",
+      description: "Sin significado por ahora: completalo desde la lista",
+    });
+  });
+
+  it("ya la tenia: lo dice y muestra el significado", () => {
+    expect(savedWordToast(false, { term: "arvo", meaning: "la tarde" })).toEqual({
+      title: "Ya la tenías: arvo",
+      description: "la tarde",
+    });
+  });
+});
 
 describe("english-ui", () => {
   it("floatToBase64: Float32 little-endian, ida y vuelta", () => {

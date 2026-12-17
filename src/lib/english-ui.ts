@@ -125,6 +125,18 @@ export function phraseOf(w: {
   return w.example || w.sentences?.[0] || w.sourcePhrase || null;
 }
 
+/** Aviso al guardar una palabra: muestra el significado (el tuyo o el de la IA). */
+export function savedWordToast(
+  created: boolean,
+  word: { term: string; meaning: string | null },
+): { title: string; description: string } {
+  return {
+    title: `${created ? "Guardada" : "Ya la tenías"}: ${word.term}`,
+    description:
+      word.meaning || "Sin significado por ahora: completalo desde la lista",
+  };
+}
+
 export function scoreLabel(score: number): {
   text: string;
   tone: "good" | "mid" | "bad";

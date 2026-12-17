@@ -9,12 +9,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
 import { toast } from "@/lib/toast-helper";
 import { cn } from "@/lib/utils";
+import { savedWordToast } from "@/lib/english-ui";
 
 const EMPTY = { term: "", sourcePhrase: "", source: "", meaning: "", example: "" };
 
 /**
- * Carga rápida: alcanza con la palabra. El resto (frase, fuente, significado,
- * ejemplo) se abre si lo querés completar ahora, o se completa después.
+ * Carga rápida: alcanza con la palabra. Si no le ponés significado lo
+ * completa la IA (según la frase, si la pusiste) y aparece en el aviso.
  */
 export default function QuickAddWord({ onAdded }: { onAdded: () => void }) {
   const [form, setForm] = useState(EMPTY);
@@ -28,11 +29,12 @@ export default function QuickAddWord({ onAdded }: { onAdded: () => void }) {
     setSaving(true);
     try {
       const res = await api.vocab.add(form);
-      const created = (res.data as { created: boolean }).created;
-      toast.success(
-        created ? "Guardada" : "Ya la tenías",
-        created ? "Mañana aparece en el repaso" : "Actualicé los datos",
-      );
+      const { created, word } = res.data as {
+        created: boolean;
+        word: { term: string; meaning: string | null };
+      };
+      const msg = savedWordToast(created, word);
+      toast.success(msg.title, msg.description);
       // La fuente se queda: en una misma lectura se cargan varias seguidas.
       setForm({ ...EMPTY, source: form.source });
       onAdded();
@@ -63,7 +65,7 @@ export default function QuickAddWord({ onAdded }: { onAdded: () => void }) {
           disabled={!form.term.trim() || saving}
           className="h-11 shrink-0"
         >
-          <Plus /> Guardar
+          <Plus /> {saving ? "Guardando…" : "Guardar"}
         </Button>
       </div>
 
@@ -98,7 +100,7 @@ export default function QuickAddWord({ onAdded }: { onAdded: () => void }) {
           <Input
             value={form.meaning}
             onChange={(e) => set("meaning", e.target.value)}
-            placeholder="Qué significa, en tus palabras"
+            placeholder="Qué significa (vacío = lo completa la IA)"
             className="text-base"
           />
           <Textarea
